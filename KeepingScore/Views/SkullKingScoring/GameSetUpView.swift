@@ -13,6 +13,7 @@ struct GameSetupView: View {
                 header
                 playersCard
                 roundsCard
+                scoringCard
                 Button {
                     startGame()
                 } label: {
@@ -34,6 +35,7 @@ struct GameSetupView: View {
         }
         .background(SkullKingTheme.backgroundGradient.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
+        .skullKingAppearance()
         .alert("Error", isPresented: $showError) {
             Button("OK", role: .cancel) { }
         } message: {
@@ -99,7 +101,7 @@ struct GameSetupView: View {
                             .font(.subheadline.weight(.semibold))
                     }
                     .buttonStyle(.bordered)
-                    .tint(SkullKingTheme.dangerRed)
+                    .tint(SkullKingTheme.dangerText)
                 }
             }
             .padding(.top, 4)
@@ -129,6 +131,23 @@ struct GameSetupView: View {
                 if gameManager.maxRounds > 1 { gameManager.maxRounds -= 1 }
             }
             .tint(SkullKingTheme.accentGold)
+        }
+        .padding(18)
+        .background(SkullKingTheme.cardBackground(isWinner: false))
+    }
+    // MARK: - Scoring Card
+    private var scoringCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Scoring", systemImage: "sum")
+                    .font(.headline)
+                    .foregroundColor(SkullKingTheme.textPrimary)
+                Spacer()
+            }
+            SkullKingScoringPicker(scoring: $gameManager.scoring)
+            Text(gameManager.scoring.summary)
+                .font(.caption)
+                .foregroundColor(SkullKingTheme.textSecondary)
         }
         .padding(18)
         .background(SkullKingTheme.cardBackground(isWinner: false))
@@ -168,9 +187,16 @@ struct GameSetupView: View {
             showError = true
             return
         }
+        guard Set(trimmed.map { $0.lowercased() }).count == trimmed.count else {
+            errorMessage = "Each player needs a different name."
+            showError = true
+            return
+        }
         gameManager.players = trimmed.map { Player(name: $0) }
         gameManager.currentRound = 1
         gameManager.isGameStarted = true
+        // Left over if a tournament match was backed out of.
+        gameManager.tournamentMatchContext = nil
         gameManager.isGameOver = false
         navigateToScoreboard = true
     }

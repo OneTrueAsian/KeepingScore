@@ -47,6 +47,8 @@ struct PlayerSetupView: View {
         gameManager.players = trimmed.map { Player(name: $0) }
         gameManager.currentRound = 1
         gameManager.isGameStarted = true
+        // Left over if a tournament match was backed out of.
+        gameManager.tournamentMatchContext = nil
         gameManager.isGameOver = false
     }
 }

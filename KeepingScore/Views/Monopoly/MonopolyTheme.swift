@@ -24,7 +24,7 @@ enum MonopolyTheme {
 struct MonopolyHeaderView: View {
     var body: some View {
         ZStack {
-            MonopolyTheme.red
+            MonopolyTheme.red.ignoresSafeArea(edges: .horizontal)
             Text("MONOPOLY")
                 .font(.system(size: 28, weight: .heavy, design: .rounded))
                 .foregroundColor(.white)
@@ -41,6 +41,8 @@ struct MonopolyHeaderView: View {
 struct MonopolyGreenButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .lineLimit(2)
+            .minimumScaleFactor(0.6)
             .font(.headline)
             .foregroundColor(.white)
             .padding(.vertical, 12)
@@ -62,6 +64,8 @@ struct MonopolyGreenButtonStyle: ButtonStyle {
 struct MonopolyRedButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .lineLimit(2)
+            .minimumScaleFactor(0.6)
             .font(.headline)
             .foregroundColor(.white)
             .padding(.vertical, 12)
@@ -83,6 +87,8 @@ struct MonopolyRedButtonStyle: ButtonStyle {
 struct MonopolyBlueButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .lineLimit(2)
+            .minimumScaleFactor(0.6)
             .font(.headline)
             .foregroundColor(.white)
             .padding(.vertical, 12)
@@ -104,6 +110,8 @@ struct MonopolyBlueButtonStyle: ButtonStyle {
 struct MonopolyGrayButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .lineLimit(2)
+            .minimumScaleFactor(0.6)
             .font(.headline)
             .foregroundColor(.white)
             .padding(.vertical, 12)
@@ -125,6 +133,8 @@ struct MonopolyGrayButtonStyle: ButtonStyle {
 struct MonopolySmallGreenButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .lineLimit(2)
+            .minimumScaleFactor(0.6)
             .font(.subheadline.bold())
             .foregroundColor(.white)
             .padding(.vertical, 8)
@@ -139,6 +149,8 @@ struct MonopolySmallGreenButtonStyle: ButtonStyle {
 struct MonopolySmallRedButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .lineLimit(2)
+            .minimumScaleFactor(0.6)
             .font(.subheadline.bold())
             .foregroundColor(.white)
             .padding(.vertical, 8)
@@ -153,6 +165,8 @@ struct MonopolySmallRedButtonStyle: ButtonStyle {
 struct MonopolySmallGrayButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .lineLimit(2)
+            .minimumScaleFactor(0.6)
             .font(.subheadline.bold())
             .foregroundColor(.white)
             .padding(.vertical, 8)

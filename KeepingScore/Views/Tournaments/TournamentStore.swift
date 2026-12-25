@@ -15,9 +15,14 @@ final class TournamentStore: ObservableObject {
 
     private let fileURL: URL
 
-    init(filename: String = "tournaments.json") {
+    /// Where versions before double and triple elimination kept tournaments. They
+    /// can't read the new formats and would save over them, so they get their own file.
+    private let legacyFileURL: URL?
+
+    init(filename: String = "tournaments-v2.json") {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
         self.fileURL = docs.appendingPathComponent(filename)
+        self.legacyFileURL = filename == "tournaments-v2.json" ? docs.appendingPathComponent("tournaments.json") : nil
         load()
     }
 
@@ -48,8 +53,7 @@ final class TournamentStore: ObservableObject {
             expectedParticipantCount: expectedParticipantCount
         )
 
-        tournaments.insert(t, at: 0)
-        save()
+        insertDraft(t)
         return t
     }
 
@@ -75,9 +79,18 @@ final class TournamentStore: ObservableObject {
             expectedParticipantCount: expectedParticipantCount ?? 0
         )
 
-        tournaments.insert(t, at: 0)
-        save()
+        insertDraft(t)
         return t
+    }
+
+    /// Takes the place of a draft nobody was added to, so going back to setup
+    /// and continuing again doesn't pile up empty ones.
+    private func insertDraft(_ tournament: Tournament) {
+        if let empty = tournaments.firstIndex(where: { $0.status == .draft && $0.participants.isEmpty }) {
+            tournaments.remove(at: empty)
+        }
+        tournaments.insert(tournament, at: 0)
+        save()
     }
 
     // MARK: - Update
@@ -120,6 +133,7 @@ final class TournamentStore: ObservableObject {
         }
 
         t.matches[mIndex] = match
+        t.lastGameType = gameType
         tournaments[tIndex] = t
         save()
 
@@ -146,7 +160,7 @@ final class TournamentStore: ObservableObject {
             match.finalScoresByParticipantId = scores
         }
         t.matches[mIdx] = match
-        advanceRoundIfNeeded(tournament: &t)
+        TournamentBracketEngine.advance(&t)
         tournaments[tIdx] = t
         save()
         completedMatchId = matchId
@@ -160,64 +174,29 @@ final class TournamentStore: ObservableObject {
         scores: [UUID: Int]? = nil
     ) {
         guard let tIdx = tournaments.firstIndex(where: { $0.id == tournamentId }) else { return }
-        var t = tournaments[tIdx]
-        guard let mIdx = t.matches.firstIndex(where: { $0.id == matchId }) else { return }
-
-        var match = t.matches[mIdx]
-        match.result = TournamentMatchResult(winnerParticipantId: winnerParticipantId)
-        match.status = .completed
-        if let scores = scores {
-            match.finalScoresByParticipantId = scores
-        }
-        t.matches[mIdx] = match
-        tournaments[tIdx] = t
+        tournaments[tIdx] = TournamentBracketEngine.replacingResult(
+            in: tournaments[tIdx],
+            matchId: matchId,
+            winnerParticipantId: winnerParticipantId,
+            scores: scores
+        )
         save()
     }
 
-    /// Checks if the current round is fully complete and, if so, generates the next round
-    /// or marks the tournament as finished (single winner).
-    private func advanceRoundIfNeeded(tournament: inout Tournament) {
-        let roundNumbers = Set(tournament.matches.map { $0.roundNumber }).sorted()
-        guard let currentRound = roundNumbers.last else { return }
-
-        let currentRoundMatches = tournament.matches.filter { $0.roundNumber == currentRound }
-        guard currentRoundMatches.allSatisfy({ $0.status == .completed }) else { return }
-
-        let winners: [UUID] = currentRoundMatches.compactMap { $0.winnerParticipantId }
-
-        if winners.count <= 1 {
-            // Final match done — mark tournament complete
-            tournament.winnerParticipantId = winners.first
-            tournament.status = .completed
-            return
-        }
-
-        // Generate next round
-        let nextRound = currentRound + 1
-        var matchNumber = 1
-        var i = 0
-        while i < winners.count {
-            let a = winners[i]
-            let b: UUID? = (i + 1 < winners.count) ? winners[i + 1] : nil
-            tournament.matches.append(TournamentMatch(
-                roundNumber: nextRound,
-                matchNumber: matchNumber,
-                playerAId: a,
-                playerBId: b,
-                status: .pending
-            ))
-            matchNumber += 1
-            i += 2
-        }
+    /// True if changing this match's winner would throw away a later result.
+    func changingWinnerDiscardsResults(tournamentId: UUID, matchId: UUID, newWinnerId: UUID) -> Bool {
+        guard let t = tournament(id: tournamentId) else { return false }
+        return TournamentBracketEngine.changingWinnerDiscardsResults(in: t, matchId: matchId, newWinnerId: newWinnerId)
     }
 
-    // MARK: - Start Tournament / Bracket Generation (single elimination MVP)
+    // MARK: - Start Tournament
 
     func startTournament(tournamentId: UUID) {
         guard let idx = tournaments.firstIndex(where: { $0.id == tournamentId }) else { return }
         var t = tournaments[idx]
 
-        guard t.participants.count >= 2 else { return }
+        // Only a draft can be started; anything else would reopen a finished bracket.
+        guard t.status == .draft, t.participants.count >= 2 else { return }
 
         if t.matches.isEmpty {
             let seededIds: [UUID] = {
@@ -225,7 +204,7 @@ final class TournamentStore: ObservableObject {
                 return t.randomizeSeeding ? deterministicShuffle(ids, seed: t.id.uuidString) : ids
             }()
 
-            t.matches = generateRound1Matches(participantIds: seededIds)
+            t.matches = TournamentBracketEngine.firstRound(participantIds: seededIds)
         }
 
         t.status = .active
@@ -233,31 +212,17 @@ final class TournamentStore: ObservableObject {
         save()
     }
 
-    /// Builds the first round of a single-elimination bracket in seed order.
-    private func generateRound1Matches(participantIds: [UUID]) -> [TournamentMatch] {
-        var matches: [TournamentMatch] = []
-        var matchNumber = 1
-        var i = 0
-
-        while i < participantIds.count {
-            let a = participantIds[i]
-            let b: UUID? = (i + 1 < participantIds.count) ? participantIds[i + 1] : nil
-
-            let match = TournamentMatch(
-                roundNumber: 1,
-                matchNumber: matchNumber,
-                playerAId: a,
-                playerBId: b,
-                status: .pending,
-                result: nil
-            )
-
-            matches.append(match)
-            matchNumber += 1
-            i += 2
+    /// Unsticks brackets saved before byes existed, which have unplayable "vs TBD" matches.
+    private func resolveStuckByes(in tournament: inout Tournament) {
+        var changed = false
+        for i in tournament.matches.indices {
+            let match = tournament.matches[i]
+            guard match.status != .completed, match.playerBId == nil, let a = match.playerAId else { continue }
+            tournament.matches[i].status = .completed
+            tournament.matches[i].result = TournamentMatchResult(winnerParticipantId: a)
+            changed = true
         }
-
-        return matches
+        if changed { TournamentBracketEngine.advance(&tournament) }
     }
 
     // MARK: - Deterministic Shuffle
@@ -299,21 +264,44 @@ final class TournamentStore: ObservableObject {
 
     // MARK: - Persistence
 
-    private func load() {
-        do {
-            guard FileManager.default.fileExists(atPath: fileURL.path) else {
-                tournaments = []
-                return
-            }
+    /// Decodes one record at a time, so one bad entry doesn't take the rest with it.
+    private struct Readable: Decodable {
+        let tournament: Tournament?
+        init(from decoder: Decoder) throws {
+            tournament = try? Tournament(from: decoder)
+        }
+    }
 
-            let data = try Data(contentsOf: fileURL)
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            tournaments = try decoder.decode([Tournament].self, from: data)
+    private func load() {
+        let manager = FileManager.default
+        var source = fileURL
+        if !manager.fileExists(atPath: source.path), let legacyFileURL {
+            source = legacyFileURL
+        }
+        guard manager.fileExists(atPath: source.path) else { return }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        do {
+            let data = try Data(contentsOf: source)
+            let records = try decoder.decode([Readable].self, from: data)
+            tournaments = records.compactMap(\.tournament)
+            if tournaments.count < records.count { keepCopy(of: source) }
         } catch {
-            tournaments = []
+            keepCopy(of: source)
             print("TournamentStore.load() failed:", error)
         }
+        for i in tournaments.indices where tournaments[i].status == .active {
+            resolveStuckByes(in: &tournaments[i])
+        }
+        if source != fileURL { save() }
+    }
+
+    /// Sets the original aside before a later save can write over what couldn't be read.
+    private func keepCopy(of url: URL) {
+        let copy = url.deletingLastPathComponent()
+            .appendingPathComponent("tournaments.unreadable-\(Int(Date().timeIntervalSince1970)).json")
+        try? FileManager.default.copyItem(at: url, to: copy)
     }
 
     private func save() {

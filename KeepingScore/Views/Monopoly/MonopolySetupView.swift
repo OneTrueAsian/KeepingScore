@@ -2,16 +2,25 @@ import SwiftUI
 
 struct MonopolySetupView: View {
     @EnvironmentObject private var manager: MonopolyGameManager
-    @Environment(\.dismiss) private var dismiss
 
-    @State private var playerNames: [String] = ["Player 1", "Player 2"]
+    @State private var playerNames: [String] = ["", ""]
     @State private var playerTokens: [String] = ["🎩", "🚂"]
     @State private var startingCash: Int = 1500
     @State private var showGame = false
-    @State private var showTokenPicker = false
-    @State private var tokenPickerForIndex: Int = 0
+    @State private var showReplaceAlert = false
+    @State private var tokenTarget: TokenTarget?
+
+    /// Which row's token is being chosen. The sheet is built from this value, so it
+    /// can't open for the wrong player.
+    private struct TokenTarget: Identifiable {
+        let id: Int
+    }
 
     private let cashOptions = [1000, 1500, 2000, 2500, 3000]
+
+    private func defaultPlayerName(for index: Int) -> String {
+        "Player \(index + 1)"
+    }
 
     var body: some View {
         NavigationStack {
@@ -23,6 +32,15 @@ struct MonopolySetupView: View {
 
                     ScrollView {
                         VStack(spacing: 20) {
+                            if manager.savedGameUnreadable {
+                                Text("Your saved game couldn't be read, so it can't be resumed. A copy of the file was kept.")
+                                    .font(.footnote)
+                                    .foregroundColor(MonopolyTheme.red)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if hasSavedGame {
+                                resumeSection
+                            }
                             startingCashSection
                             playersSection
                             startButton
@@ -32,19 +50,54 @@ struct MonopolySetupView: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") { dismiss() }
-                        .foregroundColor(MonopolyTheme.red)
-                }
-            }
             .navigationDestination(isPresented: $showGame) {
                 MonopolyScoreboardView()
                     .navigationBarBackButtonHidden(true)
             }
-            .sheet(isPresented: $showTokenPicker) {
-                TokenPickerSheet(selectedToken: $playerTokens[tokenPickerForIndex])
+            .alert("Replace saved game?", isPresented: $showReplaceAlert) {
+                Button("Start New Game", role: .destructive) { startNewGame() }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("Starting a new game erases the saved one.")
             }
+            .sheet(item: $tokenTarget) { target in
+                TokenPickerSheet(takenTokens: Set(playerTokens.enumerated()
+                    .filter { $0.offset != target.id }
+                    .map(\.element)
+                ), selectedToken: Binding(
+                    get: { playerTokens.indices.contains(target.id) ? playerTokens[target.id] : "" },
+                    set: { if playerTokens.indices.contains(target.id) { playerTokens[target.id] = $0 } }
+                ))
+            }
+        }
+    }
+
+    // MARK: - Resume
+
+    private var hasSavedGame: Bool {
+        manager.isGameActive && !manager.players.isEmpty
+    }
+
+    private var resumeSection: some View {
+        MonopolyCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Saved Game")
+                    .font(.headline)
+                    .foregroundColor(MonopolyTheme.textPrimary)
+
+                Text(manager.players.filter { $0.hasLeft != true }.map { "\($0.token) \($0.name)  \($0.cash.asCurrency)" }.joined(separator: "\n"))
+                    .font(.subheadline)
+                    .foregroundColor(MonopolyTheme.textSecondary)
+
+                Button {
+                    showGame = true
+                } label: {
+                    Text("Resume Game")
+                }
+                .buttonStyle(MonopolyGreenButtonStyle())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
         }
     }
 
@@ -64,6 +117,8 @@ struct MonopolySetupView: View {
                         } label: {
                             Text("$\(amount)")
                                 .font(.caption.bold())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.5)
                                 .foregroundColor(startingCash == amount ? .white : MonopolyTheme.textPrimary)
                                 .padding(.vertical, 8)
                                 .frame(maxWidth: .infinity)
@@ -93,13 +148,16 @@ struct MonopolySetupView: View {
                             let nextToken = monopolyTokens.first {
                                 !playerTokens.contains($0)
                             } ?? "⭐"
-                            playerNames.append("Player \(playerNames.count + 1)")
+                            playerNames.append("")
                             playerTokens.append(nextToken)
                         } label: {
                             Image(systemName: "plus.circle.fill")
                                 .font(.title3)
                                 .foregroundColor(MonopolyTheme.green)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("Add player")
                     }
                 }
                 .padding(16)
@@ -110,11 +168,10 @@ struct MonopolySetupView: View {
                     VStack(spacing: 0) {
                         HStack(spacing: 12) {
                             Button {
-                                tokenPickerForIndex = idx
-                                showTokenPicker = true
+                                tokenTarget = TokenTarget(id: idx)
                             } label: {
                                 Text(playerTokens[idx])
-                                    .font(.title2)
+                                    .font(.system(size: 24))
                                     .frame(width: 44, height: 44)
                                     .background(Color.gray.opacity(0.08))
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -125,7 +182,14 @@ struct MonopolySetupView: View {
                             }
                             .buttonStyle(.plain)
 
-                            TextField("Player name", text: $playerNames[idx])
+                            TextField(
+                                "",
+                                text: $playerNames[idx],
+                                prompt: Text(defaultPlayerName(for: idx))
+                                    .foregroundColor(MonopolyTheme.textSecondary)
+                            )
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.words)
                                 .font(.body)
                                 .foregroundColor(MonopolyTheme.textPrimary)
                                 .padding(.horizontal, 10)
@@ -142,8 +206,11 @@ struct MonopolySetupView: View {
                                     Image(systemName: "minus.circle.fill")
                                         .foregroundColor(MonopolyTheme.red)
                                         .font(.title3)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Remove player")
                             }
                         }
                         .padding(.horizontal, 16)
@@ -162,27 +229,39 @@ struct MonopolySetupView: View {
 
     private var startButton: some View {
         Button {
-            let newPlayers = zip(playerNames, playerTokens).map { name, token in
-                MonopolyPlayer(
-                    name: name.isEmpty ? "Player" : name,
-                    token: token,
-                    cash: startingCash
-                )
+            if hasSavedGame {
+                showReplaceAlert = true
+            } else {
+                startNewGame()
             }
-            manager.startGame(players: newPlayers, startingCash: startingCash)
-            showGame = true
         } label: {
             Text("Start Game")
         }
         .buttonStyle(MonopolyGreenButtonStyle())
-        .disabled(playerNames.filter { !$0.isEmpty }.count < 2)
+        .disabled(playerNames.count < 2)
         .padding(.bottom, 32)
+    }
+
+    private func startNewGame() {
+        let newPlayers = zip(playerNames.indices, zip(playerNames, playerTokens)).map { index, pair in
+            let (name, token) = pair
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return MonopolyPlayer(
+                name: trimmedName.isEmpty ? defaultPlayerName(for: index) : trimmedName,
+                token: token,
+                cash: startingCash
+            )
+        }
+        manager.startGame(players: newPlayers, startingCash: startingCash)
+        showGame = true
     }
 }
 
 // MARK: - Token Picker Sheet
 
 private struct TokenPickerSheet: View {
+    /// Tokens the other players hold.
+    let takenTokens: Set<String>
     @Binding var selectedToken: String
     @Environment(\.dismiss) private var dismiss
 
@@ -212,6 +291,9 @@ private struct TokenPickerSheet: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .disabled(takenTokens.contains(token))
+                    .opacity(takenTokens.contains(token) ? 0.25 : 1)
+                    .accessibilityHint(takenTokens.contains(token) ? "Taken by another player" : "")
                 }
             }
             .padding(24)

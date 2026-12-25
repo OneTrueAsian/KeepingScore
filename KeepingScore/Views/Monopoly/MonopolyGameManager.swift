@@ -28,6 +28,8 @@ final class MonopolyGameManager: ObservableObject {
     @Published var players: [MonopolyPlayer] = []
     @Published var properties: [MonopolyProperty] = []
     @Published var isGameActive: Bool = false
+    /// Set when a saved game exists but can't be read. The file is kept aside.
+    @Published private(set) var savedGameUnreadable = false
 
     private var undoStack: [MonopolyGameSnapshot] = []
     private let saveURL: URL = {
@@ -46,11 +48,13 @@ final class MonopolyGameManager: ObservableObject {
             adjustedPlayers[i].cash = startingCash
             adjustedPlayers[i].isBankrupt = false
             adjustedPlayers[i].bankruptcyOrder = nil
+            adjustedPlayers[i].hasLeft = nil
         }
         self.players = adjustedPlayers
         self.properties = MonopolyProperty.makeStandardProperties()
         self.undoStack = []
         self.isGameActive = true
+        savedGameUnreadable = false
         saveGame()
     }
 
@@ -65,8 +69,9 @@ final class MonopolyGameManager: ObservableObject {
     // MARK: - Cash Operations
 
     func addCash(to playerId: UUID, amount: Int, label: String) -> Bool {
-        guard amount > 0,
-              let idx = players.firstIndex(where: { $0.id == playerId }) else { return false }
+        guard amount > 0, amount <= Limits.maxEntry,
+              let idx = players.firstIndex(where: { $0.id == playerId }),
+              !players[idx].isBankrupt else { return false }
         saveSnapshot()
         players[idx].cash += amount
         players[idx].transactions.insert(
@@ -95,6 +100,7 @@ final class MonopolyGameManager: ObservableObject {
             amount > 0,
             let fromIdx = players.firstIndex(where: { $0.id == fromId }),
             let toIdx   = players.firstIndex(where: { $0.id == toId }),
+            !players[fromIdx].isBankrupt, !players[toIdx].isBankrupt,
             players[fromIdx].cash >= amount
         else { return false }
         saveSnapshot()
@@ -113,15 +119,55 @@ final class MonopolyGameManager: ObservableObject {
 
     // MARK: - Bankruptcy
 
+    /// Someone has to be left to win, so the last solvent player stays in.
+    func canGoOut(_ playerId: UUID) -> Bool {
+        activePlayers.count > 1 && activePlayers.contains { $0.id == playerId }
+    }
+
     func markBankrupt(_ playerId: UUID) {
+        guard canGoOut(playerId),
+              let idx = players.firstIndex(where: { $0.id == playerId }) else { return }
         saveSnapshot()
-        guard let idx = players.firstIndex(where: { $0.id == playerId }) else { return }
+        if players[idx].cash > 0 {
+            players[idx].transactions.insert(
+                MonopolyTransaction(amount: -players[idx].cash, label: "Bankrupt: returned to bank"), at: 0
+            )
+        }
+        players[idx].cash = 0
+        players[idx].getOutOfJailFreeCards = 0
         players[idx].isBankrupt = true
         if players[idx].bankruptcyOrder == nil {
             let nextOrder = (players.compactMap(\.bankruptcyOrder).max() ?? 0) + 1
             players[idx].bankruptcyOrder = nextOrder
         }
         // Return all properties to bank
+        for i in properties.indices where properties[i].ownerId == playerId {
+            properties[i].ownerId = nil
+            properties[i].houses = 0
+            properties[i].isMortgaged = false
+        }
+        saveGame()
+    }
+
+    /// A player leaving mid-game hands all cash, cards and property back to the bank.
+    /// They stay listed as out, so the winner and standings still work and Undo can restore them.
+    func playerLeft(_ playerId: UUID) {
+        guard let idx = players.firstIndex(where: { $0.id == playerId }),
+              players[idx].hasLeft != true,
+              players[idx].isBankrupt || canGoOut(playerId) else { return }
+        saveSnapshot()
+        if players[idx].cash > 0 {
+            players[idx].transactions.insert(
+                MonopolyTransaction(amount: -players[idx].cash, label: "Left: returned to bank"), at: 0
+            )
+        }
+        players[idx].cash = 0
+        players[idx].getOutOfJailFreeCards = 0
+        players[idx].hasLeft = true
+        players[idx].isBankrupt = true
+        if players[idx].bankruptcyOrder == nil {
+            players[idx].bankruptcyOrder = (players.compactMap(\.bankruptcyOrder).max() ?? 0) + 1
+        }
         for i in properties.indices where properties[i].ownerId == playerId {
             properties[i].ownerId = nil
             properties[i].houses = 0
@@ -141,8 +187,9 @@ final class MonopolyGameManager: ObservableObject {
     // MARK: - Jail Free Cards
 
     func addGetOutOfJailCard(to playerId: UUID) {
+        guard let idx = players.firstIndex(where: { $0.id == playerId }),
+              !players[idx].isBankrupt else { return }
         saveSnapshot()
-        guard let idx = players.firstIndex(where: { $0.id == playerId }) else { return }
         players[idx].getOutOfJailFreeCards += 1
         saveGame()
     }
@@ -159,6 +206,10 @@ final class MonopolyGameManager: ObservableObject {
 
     func assignProperty(_ propertyId: UUID, to playerId: UUID?, deductCost: Bool = false) -> Bool {
         guard let pIdx = properties.firstIndex(where: { $0.id == propertyId }) else { return false }
+
+        if let playerId, players.first(where: { $0.id == playerId })?.isBankrupt != false {
+            return false
+        }
 
         if deductCost, let pid = playerId,
            let playerIdx = players.firstIndex(where: { $0.id == pid }) {
@@ -178,12 +229,44 @@ final class MonopolyGameManager: ObservableObject {
         return true
     }
 
-    func sellPropertyToBank(_ propertyId: UUID) {
+    /// The rules don't allow a property to be sold or traded while any property
+    /// of its colour has buildings on it.
+    func hasBuildings(inGroupOf propertyId: UUID) -> Bool {
+        guard let group = properties.first(where: { $0.id == propertyId })?.colorGroup else { return false }
+        return properties.contains { $0.colorGroup == group && $0.houses > 0 }
+    }
+
+    /// What selling every building in a colour group would pay.
+    func buildingSaleValue(of group: PropertyColorGroup) -> Int {
+        properties.filter { $0.colorGroup == group }.reduce(0) { $0 + $1.houses * $1.houseCost / 2 }
+    }
+
+    /// Clears a colour group at half price. This needs no houses from the bank, so it
+    /// still works when a hotel can't be broken down one level at a time.
+    func sellAllBuildings(of group: PropertyColorGroup) {
+        let value = buildingSaleValue(of: group)
+        guard value > 0,
+              let ownerId = properties.first(where: { $0.colorGroup == group && $0.houses > 0 })?.ownerId,
+              let playerIdx = players.firstIndex(where: { $0.id == ownerId })
+        else { return }
         saveSnapshot()
-        guard let pIdx = properties.firstIndex(where: { $0.id == propertyId }),
+        for i in properties.indices where properties[i].colorGroup == group {
+            properties[i].houses = 0
+        }
+        players[playerIdx].cash += value
+        players[playerIdx].transactions.insert(
+            MonopolyTransaction(amount: value, label: "Sold \(group.displayName) buildings"), at: 0
+        )
+        saveGame()
+    }
+
+    func sellPropertyToBank(_ propertyId: UUID) {
+        guard !hasBuildings(inGroupOf: propertyId),
+              let pIdx = properties.firstIndex(where: { $0.id == propertyId }),
               let ownerId = properties[pIdx].ownerId,
               let playerIdx = players.firstIndex(where: { $0.id == ownerId })
         else { return }
+        saveSnapshot()
 
         let saleValue = properties[pIdx].isMortgaged
             ? 0
@@ -203,12 +286,15 @@ final class MonopolyGameManager: ObservableObject {
     }
 
     func transferProperty(_ propertyId: UUID, to newOwnerId: UUID) {
+        guard !hasBuildings(inGroupOf: propertyId),
+              players.first(where: { $0.id == newOwnerId })?.isBankrupt == false,
+              let idx = properties.firstIndex(where: { $0.id == propertyId }) else { return }
         saveSnapshot()
-        guard let idx = properties.firstIndex(where: { $0.id == propertyId }) else { return }
         properties[idx].ownerId = newOwnerId
         saveGame()
     }
 
+    @discardableResult
     func addHouse(to propertyId: UUID) -> Bool {
         guard let idx = properties.firstIndex(where: { $0.id == propertyId }),
               let ownerId = properties[idx].ownerId,
@@ -230,6 +316,7 @@ final class MonopolyGameManager: ObservableObject {
         return true
     }
 
+    @discardableResult
     func removeHouse(from propertyId: UUID) -> Bool {
         guard let idx = properties.firstIndex(where: { $0.id == propertyId }),
               let ownerId = properties[idx].ownerId,
@@ -238,9 +325,8 @@ final class MonopolyGameManager: ObservableObject {
         else { return false }
 
         let wasHotel = properties[idx].houses == 5
-        let refund = wasHotel
-            ? (properties[idx].houseCost * 5) / 2
-            : properties[idx].houseCost / 2
+        // One level comes off, so one level is refunded.
+        let refund = properties[idx].houseCost / 2
         let label = wasHotel ? "Sold hotel on \(properties[idx].name)" : "Sold house on \(properties[idx].name)"
 
         saveSnapshot()
@@ -253,6 +339,7 @@ final class MonopolyGameManager: ObservableObject {
         return true
     }
 
+    @discardableResult
     func toggleMortgage(for propertyId: UUID) -> Bool {
         guard let pIdx = properties.firstIndex(where: { $0.id == propertyId }),
               let ownerId = properties[pIdx].ownerId,
@@ -262,7 +349,7 @@ final class MonopolyGameManager: ObservableObject {
         let prop = properties[pIdx]
         if prop.isMortgaged {
             // Unmortgage: pay 110% of mortgage value
-            let cost = Int(Double(prop.mortgageValue) * 1.1)
+            let cost = prop.unmortgageCost
             guard players[playerIdx].cash >= cost else { return false }
             saveSnapshot()
             properties[pIdx].isMortgaged = false
@@ -337,7 +424,9 @@ final class MonopolyGameManager: ObservableObject {
 
         let groupProperties = properties.filter { $0.colorGroup == property.colorGroup }
         let highestDevelopment = groupProperties.map(\.houses).max() ?? 0
-        return property.houses == highestDevelopment
+        guard property.houses == highestDevelopment else { return false }
+        // Breaking a hotel down takes four houses from the bank.
+        return property.houses < 5 || housesRemainingInBank >= 4
     }
 
     /// Validates whether a property can be mortgaged under the current board state.
@@ -407,7 +496,9 @@ final class MonopolyGameManager: ObservableObject {
         let propertyValue = properties(for: playerId).reduce(0) {
             $0 + ($1.isMortgaged ? $1.mortgageValue : $1.purchasePrice)
         }
-        return player.cash + propertyValue
+        // Buildings count at what they cost; a hotel is five levels.
+        let buildingValue = properties(for: playerId).reduce(0) { $0 + $1.houses * $1.houseCost }
+        return player.cash + propertyValue + buildingValue
     }
 
     /// Final standings for the summary screen.
@@ -433,10 +524,21 @@ final class MonopolyGameManager: ObservableObject {
             return playerCash(for: lhs.id) > playerCash(for: rhs.id)
         }
 
+        // Solvent players with the same net worth share a place.
+        var ranks: [Int] = []
+        for (index, player) in sortedPlayers.enumerated() {
+            if index > 0, !player.isBankrupt,
+               netWorth(for: player.id) == netWorth(for: sortedPlayers[index - 1].id) {
+                ranks.append(ranks[index - 1])
+            } else {
+                ranks.append(index + 1)
+            }
+        }
+
         return sortedPlayers.enumerated().map { index, player in
             MonopolyLeaderboardEntry(
                 player: player,
-                rank: index + 1,
+                rank: ranks[index],
                 cash: playerCash(for: player.id),
                 netWorth: netWorth(for: player.id),
                 propertyCount: properties(for: player.id).count,
@@ -471,24 +573,35 @@ final class MonopolyGameManager: ObservableObject {
         let players: [MonopolyPlayer]
         let properties: [MonopolyProperty]
         let isGameActive: Bool
+        /// Optional so games saved by earlier versions still load.
+        var undoStack: [MonopolyGameSnapshot]?
     }
 
     func saveGame() {
-        let data = SaveData(players: players, properties: properties, isGameActive: isGameActive)
+        let data = SaveData(players: players, properties: properties, isGameActive: isGameActive, undoStack: undoStack)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         if let encoded = try? encoder.encode(data) {
-            try? encoded.write(to: saveURL)
+            try? encoded.write(to: saveURL, options: .atomic)
         }
     }
 
     func loadGame() {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
+        guard FileManager.default.fileExists(atPath: saveURL.path) else { return }
         guard
             let data = try? Data(contentsOf: saveURL),
             let saved = try? decoder.decode(SaveData.self, from: data)
-        else { return }
+        else {
+            // Keep the file, out of the way of the next game's save.
+            let kept = saveURL.deletingLastPathComponent()
+                .appendingPathComponent("monopoly_game.unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            try? FileManager.default.moveItem(at: saveURL, to: kept)
+            savedGameUnreadable = true
+            return
+        }
+        undoStack = saved.undoStack ?? []
         players = saved.players
         properties = saved.properties
         isGameActive = saved.isGameActive
