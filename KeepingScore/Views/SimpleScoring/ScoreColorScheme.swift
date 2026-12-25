@@ -7,10 +7,12 @@ extension Color {
     static let scoreBackground = Color(hex: "FAF0CA")
     /// Golden yellow – primary call-to-action
     static let scorePrimaryAction = Color(hex: "F4D35E")
-    /// Orange – secondary actions / highlights
-    static let scoreSecondaryAction = Color(hex: "EE964B")
-    /// Red–orange – destructive / errors
-    static let scoreDestructive = Color(hex: "F95738")
+    /// Burnt orange – secondary actions / highlights (4.5:1+ on cream and white)
+    static let scoreSecondaryAction = Color(hex: "9C4F12")
+    /// Brick red – destructive / errors (4.5:1+ with white text)
+    static let scoreDestructive = Color(hex: "C0341D")
+    /// Dark gold – yellow accents on light backgrounds
+    static let scoreGold = Color(hex: "8A6D00")
 
     /// Simple hex initializer (RRGGBB or #RRGGBB)
     init(hex: String) {
@@ -28,3 +30,11 @@ extension Color {
     }
 }
 
+
+/// Like `.plain`, but leaves disabled content at full strength so the label
+/// can choose its own readable disabled colours.
+struct NoDimButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}

@@ -9,7 +9,6 @@ struct LeaderboardView: View {
     @Environment(\.dismiss) private var dismiss
     // Navigation triggers
     @State private var navigateBackToPlayerSetup = false
-    @State private var navigateToScoreboard = false
     @State private var showTieAlert = false
     private var sortedPlayers: [Player] {
         gameManager.players.sorted { $0.totalScore > $1.totalScore }
@@ -22,7 +21,7 @@ struct LeaderboardView: View {
                         header(geo: geo)
                         // Winner Card (top 1)
                         if let winner = sortedPlayers.first {
-                            winnerCard(winner, geo: geo)
+                            winnerCard(winner, tied: winners, geo: geo)
                                 .padding(.horizontal)
                         }
                         // Ranks list
@@ -45,12 +44,10 @@ struct LeaderboardView: View {
                 )
             }
             .navigationBarBackButtonHidden(false)
+            .skullKingAppearance()
             // Navigation
             .navigationDestination(isPresented: $navigateBackToPlayerSetup) {
                 GameSetupView().environmentObject(gameManager)
-            }
-            .navigationDestination(isPresented: $navigateToScoreboard) {
-                ScoreInputAndScoreboardView().environmentObject(gameManager)
             }
             .alert("It's a Tie!", isPresented: $showTieAlert) {
                 Button("OK") {
@@ -64,6 +61,10 @@ struct LeaderboardView: View {
                 Text("Scores are equal — ties are not allowed. Another match is needed to determine the winner.")
             }
         }
+    }
+    /// Everyone on the top score.
+    private var winners: [Player] {
+        sortedPlayers.filter { $0.totalScore == sortedPlayers.first?.totalScore }
     }
     // MARK: - Header
     private func header(geo: GeometryProxy) -> some View {
@@ -79,13 +80,13 @@ struct LeaderboardView: View {
         .padding(.bottom, 6)
     }
     // MARK: - Winner Card
-    private func winnerCard(_ player: Player, geo: GeometryProxy) -> some View {
+    private func winnerCard(_ player: Player, tied: [Player], geo: GeometryProxy) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "crown.fill")
                     .foregroundColor(SkullKingTheme.accentGold)
                     .font(.title3)
-                Text("Skull King")
+                Text(tied.count > 1 ? "Tie" : "Skull King")
                     .font(.headline)
                     .foregroundColor(SkullKingTheme.accentGold)
                 Spacer()
@@ -96,7 +97,7 @@ struct LeaderboardView: View {
             }
             Divider().overlay(SkullKingTheme.divider)
             HStack {
-                Text(player.name)
+                Text(tied.map(\.name).joined(separator: " & "))
                     .font(.title3.weight(.semibold))
                     .foregroundColor(SkullKingTheme.textPrimary)
                 Spacer()
@@ -118,9 +119,9 @@ struct LeaderboardView: View {
     private var ranksList: some View {
         VStack(spacing: 10) {
             ForEach(Array(sortedPlayers.enumerated()), id: \.element.id) { (index, player) in
-                // Skip winner here because we show a dedicated winner card
-                if index == 0 { EmptyView() } else {
-                    rankRow(rank: index + 1, player: player)
+                // Skip winners here because we show a dedicated winner card
+                if index < winners.count { EmptyView() } else {
+                    rankRow(rank: sortedPlayers.filter { $0.totalScore > player.totalScore }.count + 1, player: player)
                 }
             }
         }
@@ -130,7 +131,8 @@ struct LeaderboardView: View {
             Text("\(rank).")
                 .font(.headline)
                 .foregroundColor(SkullKingTheme.textSecondary)
-                .frame(width: 28, alignment: .leading)
+                .fixedSize()
+                .frame(minWidth: 28, alignment: .leading)
             Text(player.name)
                 .font(.headline)
                 .foregroundColor(SkullKingTheme.textPrimary)
@@ -155,14 +157,17 @@ struct LeaderboardView: View {
                 }
                 .buttonStyle(SkullKingPrimaryButtonStyle())
             } else {
-                Button {
-                    // Play again with same players
-                    gameManager.resetGame()
-                    navigateToScoreboard = true
-                } label: {
-                    Text("Play Again with Same Players")
+                if gameManager.players.count > 1 {
+                    Button {
+                        // Play again with same players
+                        gameManager.resetGame()
+                        // Back to the scoring screen underneath, not a second copy of it.
+                        dismiss()
+                    } label: {
+                        Text("Play Again with Same Players")
+                    }
+                    .buttonStyle(SkullKingPrimaryButtonStyle())
                 }
-                .buttonStyle(SkullKingPrimaryButtonStyle())
                 Button {
                     // New game / change players
                     gameManager.isGameStarted = false
@@ -199,8 +204,8 @@ struct LeaderboardView: View {
             scores: scoresByParticipantId
         )
 
+        // The bracket sees the result and pops back to itself.
         gameManager.tournamentMatchContext = nil
-        dismiss()
     }
 }
 

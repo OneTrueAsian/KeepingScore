@@ -28,7 +28,7 @@ struct TournamentListView: View {
                                 .font(.headline)
                                 .foregroundColor(Color.scorePrimary)
 
-                            Text(tournament.status.rawValue.capitalized)
+                            Text(summary(of: tournament))
                                 .font(.caption)
                                 .foregroundColor(Color.scorePrimary.opacity(0.7))
                         }
@@ -56,6 +56,8 @@ struct TournamentListView: View {
                     } label: {
                         Image(systemName: "trash")
                             .foregroundColor(tournamentStore.tournaments.isEmpty ? Color.scorePrimary.opacity(0.35) : Color.scoreDestructive)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .disabled(tournamentStore.tournaments.isEmpty)
 
@@ -64,6 +66,8 @@ struct TournamentListView: View {
                     } label: {
                         Image(systemName: "plus")
                             .foregroundColor(Color.scorePrimary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                 }
             }
@@ -81,13 +85,42 @@ struct TournamentListView: View {
         }
     }
 
-    @ViewBuilder
+    /// Tells same-named tournaments apart: status, size, start time and winner.
+    private func summary(of tournament: Tournament) -> String {
+        var parts = [
+            tournament.status.rawValue.capitalized,
+            tournament.format.displayName,
+            "\(tournament.participants.count) player\(tournament.participants.count == 1 ? "" : "s")",
+            tournament.createdAt.formatted(date: .abbreviated, time: .shortened)
+        ]
+        if tournament.status == .completed,
+           let winner = tournament.participants.first(where: { $0.id == tournament.winnerParticipantId }) {
+            parts.append("Won by \(winner.displayName)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     private func destination(for tournament: Tournament) -> some View {
-        switch tournament.status {
-        case .draft:
-            TournamentParticipantsView(tournamentId: tournament.id)
-        case .active, .completed:
-            TournamentBracketView(tournamentId: tournament.id)
+        TournamentEntryView(tournamentId: tournament.id, openedAsDraft: tournament.status == .draft)
+    }
+}
+
+/// Keeps showing the screen it opened with. Starting a draft pushes the bracket
+/// itself, so swapping this screen too would stack the bracket twice.
+private struct TournamentEntryView: View {
+    let tournamentId: UUID
+    @State private var openedAsDraft: Bool
+
+    init(tournamentId: UUID, openedAsDraft: Bool) {
+        self.tournamentId = tournamentId
+        _openedAsDraft = State(initialValue: openedAsDraft)
+    }
+
+    var body: some View {
+        if openedAsDraft {
+            TournamentParticipantsView(tournamentId: tournamentId)
+        } else {
+            TournamentBracketView(tournamentId: tournamentId)
         }
     }
 }

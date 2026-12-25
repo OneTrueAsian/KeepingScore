@@ -3,18 +3,21 @@ import SwiftUI
 struct TournamentMatchDetailView: View {
     @EnvironmentObject private var tournamentStore: TournamentStore
     @EnvironmentObject private var gameManager: GameManager
-    @Environment(\.dismiss) private var dismiss
 
     let tournamentId: UUID
     let matchId: UUID
 
     @State private var selectedGameType: TournamentGameType = .simpleScoring
     @State private var goToScoring: Bool = false
+    @State private var matchRounds = 10
+    @State private var matchScoring: SkullKingScoring = .classic
+    @State private var editProblem: String?
 
     // Edit mode state
     @State private var isEditing: Bool = false
     @State private var editScores: [UUID: String] = [:]
     @State private var editWinnerId: UUID? = nil
+    @State private var showResetWarning: Bool = false
 
     private var tournament: Tournament? { tournamentStore.tournament(id: tournamentId) }
     private var match: TournamentMatch? { tournament?.matches.first(where: { $0.id == matchId }) }
@@ -28,7 +31,12 @@ struct TournamentMatchDetailView: View {
 
                     // Match header
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Match \(match.matchNumber)")
+                        if let stage = TournamentBracketEngine.stageName(of: match, in: tournament) {
+                            Text("\(tournament.format.displayName) · \(stage)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(Color.scorePrimary.opacity(0.7))
+                        }
+                        Text("Match \(TournamentBracketEngine.displayNumber(of: match, in: tournament))")
                             .font(.title2.bold())
                             .foregroundColor(Color.scorePrimary)
                         Text("\(aName) vs \(bName)")
@@ -62,14 +70,28 @@ struct TournamentMatchDetailView: View {
         .navigationDestination(isPresented: $goToScoring) {
             scoringDestination()
         }
-        .onChange(of: tournamentStore.completedMatchId) { _, completedId in
-            if completedId == matchId {
-                tournamentStore.completedMatchId = nil
-                goToScoring = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    dismiss()
+        // Back from a match, finished or not, normal games get their own settings again.
+        .onAppear {
+            gameManager.restoreNormalSettings()
+            selectedGameType = match?.gameType ?? tournament?.lastGameType ?? .simpleScoring
+        }
+        .alert("Check the result", isPresented: Binding(
+            get: { editProblem != nil },
+            set: { if !$0 { editProblem = nil } }
+        )) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(editProblem ?? "")
+        }
+        .alert("Reset later rounds?", isPresented: $showResetWarning) {
+            Button("Change Winner", role: .destructive) {
+                if let tournament, let match {
+                    saveEdits(match: match, tournament: tournament)
                 }
             }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("Changing the winner redraws the later rounds, and some results already entered there will be discarded.")
         }
     }
 
@@ -105,6 +127,15 @@ struct TournamentMatchDetailView: View {
             }
         }
         .padding(.horizontal)
+
+        if selectedGameType == .skullKing {
+            Stepper("Rounds: \(matchRounds)", value: $matchRounds, in: 1...15)
+                .foregroundColor(Color.scorePrimary)
+                .padding(.horizontal)
+
+            SkullKingScoringPicker(scoring: $matchScoring)
+                .padding(.horizontal)
+        }
 
         Button {
             startScoring(match: match, tournament: tournament)
@@ -157,10 +188,10 @@ struct TournamentMatchDetailView: View {
                         if isEditing { editWinnerId = participantId }
                     } label: {
                         Image(systemName: isWinner ? "crown.fill" : "crown")
-                            .foregroundColor(isWinner ? Color.scorePrimaryAction : Color.scorePrimary.opacity(0.25))
+                            .foregroundColor(isWinner ? Color.scoreGold : Color.scorePrimary.opacity(0.45))
                             .font(.title3)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NoDimButtonStyle())
                     .disabled(!isEditing)
 
                     Text(name)
@@ -170,11 +201,11 @@ struct TournamentMatchDetailView: View {
                     Spacer()
 
                     if isEditing {
-                        TextField("Score", text: Binding(
+                        TextField("", text: Binding(
                             get: { editScores[participantId] ?? "" },
                             set: { editScores[participantId] = $0 }
-                        ))
-                        .keyboardType(.numberPad)
+                        ), prompt: Text("Score").foregroundColor(Color.scorePrimary.opacity(0.72)))
+                        .keyboardType(.numbersAndPunctuation) // scores can be negative
                         .multilineTextAlignment(.trailing)
                         .foregroundColor(Color.scorePrimary)
                         .frame(width: 70)
@@ -207,7 +238,16 @@ struct TournamentMatchDetailView: View {
 
             if isEditing {
                 Button {
-                    saveEdits(match: match, tournament: tournament)
+                    if let problem = problemWithEdits(match: match) {
+                        editProblem = problem
+                    } else if let winnerId = editWinnerId,
+                       tournamentStore.changingWinnerDiscardsResults(
+                           tournamentId: tournamentId, matchId: matchId, newWinnerId: winnerId
+                       ) {
+                        showResetWarning = true
+                    } else {
+                        saveEdits(match: match, tournament: tournament)
+                    }
                 } label: {
                     Text("Save Result")
                         .font(.headline)
@@ -235,10 +275,25 @@ struct TournamentMatchDetailView: View {
         editScores = [:]
         let participants = [match.playerAId, match.playerBId].compactMap { $0 }
         for pid in participants {
-            let score = match.finalScoresByParticipantId?[pid] ?? 0
-            editScores[pid] = "\(score)"
+            editScores[pid] = match.finalScoresByParticipantId?[pid].map(String.init) ?? ""
         }
         isEditing = true
+    }
+
+    /// A result saved without scores may stay without them; otherwise both scores
+    /// must be numbers and the winner's the higher one.
+    private func problemWithEdits(match: TournamentMatch) -> String? {
+        let ids = [match.playerAId, match.playerBId].compactMap { $0 }
+        let texts = ids.map { (editScores[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        if match.finalScoresByParticipantId == nil && texts.allSatisfy(\.isEmpty) { return nil }
+        guard texts.allSatisfy({ Limits.number($0) != nil }) else {
+            return "Enter a whole number for both players."
+        }
+        guard let winnerId = editWinnerId, let index = ids.firstIndex(of: winnerId),
+              let winning = Limits.number(texts[index]),
+              texts.enumerated().allSatisfy({ $0.offset == index || Limits.number($0.element)! < winning })
+        else { return "The winner needs the higher score." }
+        return nil
     }
 
     private func saveEdits(match: TournamentMatch, tournament: Tournament) {
@@ -246,13 +301,13 @@ struct TournamentMatchDetailView: View {
         let participants = [match.playerAId, match.playerBId].compactMap { $0 }
         var scores: [UUID: Int] = [:]
         for pid in participants {
-            scores[pid] = Int(editScores[pid] ?? "") ?? 0
+            scores[pid] = Limits.number(editScores[pid] ?? "")
         }
         tournamentStore.updateMatchResult(
             tournamentId: tournamentId,
             matchId: matchId,
             winnerParticipantId: winnerId,
-            scores: scores
+            scores: scores.isEmpty ? nil : scores
         )
         isEditing = false
     }
@@ -265,8 +320,7 @@ struct TournamentMatchDetailView: View {
         )
 
         guard let aId = match.playerAId, let bId = match.playerBId else { return }
-        let aName = tournament.participants.first(where: { $0.id == aId })?.displayName ?? "Player A"
-        let bName = tournament.participants.first(where: { $0.id == bId })?.displayName ?? "Player B"
+        let (aName, bName) = scoringNames(aId, bId, in: tournament)
 
         let context = TournamentMatchContext(
             tournamentId: tournamentId,
@@ -275,6 +329,7 @@ struct TournamentMatchDetailView: View {
         )
 
         if selectedGameType == .skullKing {
+            gameManager.useMatchSettings(rounds: matchRounds, scoring: matchScoring)
             gameManager.players = [Player(name: aName), Player(name: bName)]
             gameManager.currentRound = 1
             gameManager.isGameStarted = true
@@ -291,8 +346,7 @@ struct TournamentMatchDetailView: View {
            let aId = match.playerAId,
            let bId = match.playerBId {
 
-            let aName = tournament.participants.first(where: { $0.id == aId })?.displayName ?? "Player A"
-            let bName = tournament.participants.first(where: { $0.id == bId })?.displayName ?? "Player B"
+            let (aName, bName) = scoringNames(aId, bId, in: tournament)
             let context = TournamentMatchContext(
                 tournamentId: tournamentId,
                 matchId: matchId,
@@ -308,6 +362,17 @@ struct TournamentMatchDetailView: View {
         } else {
             Text("Unable to load match.").foregroundColor(Color.scorePrimary)
         }
+    }
+
+    /// Names used while scoring a match. Results are keyed by name, so tournaments
+    /// saved with two identical names get a suffix on the second player.
+    private func scoringNames(_ aId: UUID, _ bId: UUID, in tournament: Tournament) -> (String, String) {
+        let aName = tournament.participants.first(where: { $0.id == aId })?.displayName ?? "Player A"
+        var bName = tournament.participants.first(where: { $0.id == bId })?.displayName ?? "Player B"
+        if aName.caseInsensitiveCompare(bName) == .orderedSame {
+            bName += " (2)"
+        }
+        return (aName, bName)
     }
 
     private func displayName(for participantId: UUID?, in tournament: Tournament) -> String {

@@ -48,6 +48,9 @@ struct Tournament: Identifiable, Codable, Equatable {
 
     var winnerParticipantId: UUID?
 
+    /// The game last used to score a match, offered first for the next one.
+    var lastGameType: TournamentGameType?
+
     /// Legacy (kept for backward compatibility with older saved JSON).
     var expectedParticipantCount: Int
 
@@ -86,6 +89,7 @@ struct Tournament: Identifiable, Codable, Equatable {
         case participants, matches
         case winnerParticipantId
         case expectedParticipantCount
+        case lastGameType
     }
 
     init(from decoder: Decoder) throws {
@@ -104,6 +108,7 @@ struct Tournament: Identifiable, Codable, Equatable {
 
         self.winnerParticipantId = try c.decodeIfPresent(UUID.self, forKey: .winnerParticipantId)
         self.expectedParticipantCount = try c.decodeIfPresent(Int.self, forKey: .expectedParticipantCount) ?? 0
+        self.lastGameType = try? c.decodeIfPresent(TournamentGameType.self, forKey: .lastGameType)
     }
 }
 
@@ -117,11 +122,32 @@ enum TournamentStatus: String, Codable, CaseIterable {
 
 enum TournamentFormat: String, Codable, CaseIterable, Identifiable {
     case singleElimination
+    case doubleElimination
+    case tripleElimination
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
         case .singleElimination: return "Single Elimination"
+        case .doubleElimination: return "Double Elimination"
+        case .tripleElimination: return "Triple Elimination"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .singleElimination: return "Single"
+        case .doubleElimination: return "Double"
+        case .tripleElimination: return "Triple"
+        }
+    }
+
+    /// Losses that knock a player out.
+    var lossLimit: Int {
+        switch self {
+        case .singleElimination: return 1
+        case .doubleElimination: return 2
+        case .tripleElimination: return 3
         }
     }
 }

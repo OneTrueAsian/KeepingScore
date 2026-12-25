@@ -7,6 +7,8 @@ struct MonopolyScoreboardView: View {
     @State private var selectedPlayer: MonopolyPlayer? = nil
     @State private var showEndGameAlert = false
     @State private var showGameSummary = false
+    @State private var finishTapped = false
+    @State private var summaryPending = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -15,7 +17,7 @@ struct MonopolyScoreboardView: View {
             VStack(spacing: 0) {
                 // Header
                 ZStack {
-                    MonopolyTheme.red
+                    MonopolyTheme.red.ignoresSafeArea(edges: .horizontal)
                     HStack {
                         Button {
                             showEndGameAlert = true
@@ -52,10 +54,12 @@ struct MonopolyScoreboardView: View {
                 ScrollView {
                     VStack(spacing: 12) {
                         ForEach(manager.players) { player in
-                            PlayerScoreCard(player: player, manager: manager)
-                                .onTapGesture {
-                                    selectedPlayer = player
-                                }
+                            Button {
+                                selectedPlayer = player
+                            } label: {
+                                PlayerScoreCard(player: player, manager: manager)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(16)
@@ -64,40 +68,59 @@ struct MonopolyScoreboardView: View {
             }
         }
         .navigationBarHidden(true)
-        .sheet(item: $selectedPlayer) { player in
+        .sheet(item: $selectedPlayer, onDismiss: {
+            // The results can't open over the player sheet, so they wait for it to close.
+            if summaryPending {
+                summaryPending = false
+                showGameSummary = manager.winner != nil
+            }
+        }) { player in
             MonopolyPlayerDetailView(player: player)
                 .environmentObject(manager)
         }
-        .sheet(isPresented: $showGameSummary) {
+        // The game is only erased once the results have been seen and finished.
+        .sheet(isPresented: $showGameSummary, onDismiss: {
+            guard finishTapped else { return }
+            manager.endGame()
+            dismiss()
+        }) {
             MonopolyGameSummaryView(
                 manager: manager,
                 onFinish: {
-                    manager.endGame()
-                    dismiss()
+                    finishTapped = true
+                    showGameSummary = false
                 }
             )
         }
-        .alert("End Game?", isPresented: $showEndGameAlert) {
-            Button("End Game", role: .destructive) {
-                manager.endGame()
+        .alert("Leave game?", isPresented: $showEndGameAlert) {
+            // Every change is already saved, so leaving just keeps the game.
+            Button("Save and Exit") {
                 dismiss()
+            }
+            Button("End Game", role: .destructive) {
+                showGameSummary = true
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This will clear all game data.")
+            Text("Save and Exit lets you resume later. End Game shows the final results.")
         }
         .onAppear {
             showGameSummary = manager.winner != nil
         }
         .onChange(of: manager.winner?.id) { _, newValue in
-            showGameSummary = newValue != nil
+            if selectedPlayer != nil && newValue != nil {
+                summaryPending = true
+                selectedPlayer = nil
+            } else {
+                showGameSummary = newValue != nil
+            }
         }
     }
 
     private var globalStatsBar: some View {
         HStack(spacing: 20) {
             VStack(spacing: 2) {
-                Label("\(manager.globalHousesInPlay) Houses", systemImage: "house.fill")
+                Label("\(manager.globalHousesInPlay) \(manager.globalHousesInPlay == 1 ? "House" : "Houses")", systemImage: "house.fill")
                     .font(.caption.bold())
                     .foregroundColor(MonopolyTheme.green)
                 Text("\(manager.housesRemainingInBank) left")
@@ -106,7 +129,7 @@ struct MonopolyScoreboardView: View {
             }
             Divider().frame(height: 16)
             VStack(spacing: 2) {
-                Label("\(manager.globalHotelsInPlay) Hotels", systemImage: "building.2.fill")
+                Label("\(manager.globalHotelsInPlay) \(manager.globalHotelsInPlay == 1 ? "Hotel" : "Hotels")", systemImage: "building.2.fill")
                     .font(.caption.bold())
                     .foregroundColor(MonopolyTheme.red)
                 Text("\(manager.hotelsRemainingInBank) left")
@@ -116,7 +139,7 @@ struct MonopolyScoreboardView: View {
         }
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
-        .background(Color.white)
+        .background(Color.white.ignoresSafeArea(edges: .horizontal))
         .overlay(Divider(), alignment: .bottom)
     }
 }
@@ -158,7 +181,7 @@ private struct PlayerScoreCard: View {
                             .foregroundColor(currentPlayer.isBankrupt ? .gray : MonopolyTheme.textPrimary)
 
                         if currentPlayer.isBankrupt {
-                            Text("BANKRUPT")
+                            Text(currentPlayer.outLabel)
                                 .font(.caption2.bold())
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 5)
@@ -285,19 +308,32 @@ private struct MonopolyGameSummaryView: View {
         .interactiveDismissDisabled()
     }
 
+    /// The last player standing, or the highest net worth when the game is ended early.
+    private var winners: [MonopolyPlayer] {
+        if let winner = manager.winner { return [winner] }
+        let solvent = manager.leaderboard.filter { !$0.player.isBankrupt }
+        let best = solvent.map(\.netWorth).max()
+        return solvent.filter { $0.netWorth == best }.map(\.player)
+    }
+
     private var winnerCard: some View {
         MonopolyCard {
             VStack(spacing: 12) {
-                if let winner = manager.winner {
-                    Text("Winner")
+                if let first = winners.first {
+                    Text(winners.count > 1 ? "Tie" : "Winner")
                         .font(.caption.bold())
                         .foregroundColor(MonopolyTheme.textSecondary)
-                    Text("\(winner.token) \(winner.name)")
+                    Text(winners.map { "\($0.token) \($0.name)" }.joined(separator: " & "))
                         .font(.title.bold())
                         .foregroundColor(MonopolyTheme.textPrimary)
-                    Text("Net Worth \(manager.netWorth(for: winner.id).asCurrency)")
+                        .multilineTextAlignment(.center)
+                    Text("Net Worth \(manager.netWorth(for: first.id).asCurrency)")
                         .font(.headline)
                         .foregroundColor(MonopolyTheme.green)
+                    Text("Cash, property and buildings. Mortgaged property counts at its mortgage value.")
+                        .font(.caption)
+                        .foregroundColor(MonopolyTheme.textSecondary)
+                        .multilineTextAlignment(.center)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -325,13 +361,14 @@ private struct MonopolyGameSummaryView: View {
 
                             Text(entry.player.token)
                                 .font(.title3)
+                                .fixedSize()
 
                             Text(entry.player.name)
                                 .font(.headline)
                                 .foregroundColor(MonopolyTheme.textPrimary)
 
                             if entry.player.isBankrupt {
-                                Text("BANKRUPT")
+                                Text(entry.player.outLabel)
                                     .font(.caption2.bold())
                                     .foregroundColor(.white)
                                     .padding(.horizontal, 6)
