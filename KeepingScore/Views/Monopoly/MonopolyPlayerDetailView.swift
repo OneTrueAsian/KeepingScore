@@ -38,9 +38,11 @@ struct MonopolyPlayerDetailView: View {
                     }
                 }
             }
+            #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .scoreNavigationTrailing) {
                     Button("Close") { dismiss() }
                         .foregroundColor(MonopolyTheme.red)
                 }
@@ -415,7 +417,9 @@ struct MoneyInputSheet: View {
                                 prompt: Text("Tap to enter an amount")
                                     .foregroundColor(MonopolyTheme.textSecondary)
                             )
+                                #if !os(macOS)
                                 .keyboardType(.numberPad)
+                                #endif
                                 .multilineTextAlignment(.center)
                                 .font(.title3)
                                 .foregroundColor(MonopolyTheme.textPrimary)
@@ -531,9 +535,11 @@ struct MoneyInputSheet: View {
                 }
             }
             .navigationTitle(title)
+            #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+                ToolbarItem(placement: .scoreNavigationLeading) {
                     Button("Cancel") { dismiss() }
                         .foregroundColor(MonopolyTheme.red)
                 }
@@ -644,7 +650,9 @@ struct TransferSheet: View {
                                 prompt: Text("Tap to enter an amount")
                                     .foregroundColor(MonopolyTheme.textSecondary)
                             )
+                                #if !os(macOS)
                                 .keyboardType(.numberPad)
+                                #endif
                                 .multilineTextAlignment(.center)
                                 .font(.title3)
                                 .foregroundColor(MonopolyTheme.textPrimary)
@@ -751,9 +759,11 @@ struct TransferSheet: View {
                 }
             }
             .navigationTitle("Transfer")
+            #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+                ToolbarItem(placement: .scoreNavigationLeading) {
                     Button("Cancel") { dismiss() }
                         .foregroundColor(MonopolyTheme.red)
                 }

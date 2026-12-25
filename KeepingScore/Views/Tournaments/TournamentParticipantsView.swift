@@ -55,27 +55,28 @@ struct TournamentParticipantsView: View {
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         }
+        #if os(macOS)
+        .listStyle(.inset)
+        #else
         .listStyle(.insetGrouped)
+        #endif
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
-        .background(
-            NavigationLink(
-                destination: TournamentBracketView(tournamentId: tournamentId),
-                isActive: $goToBracket,
-                label: { EmptyView() }
-            )
-            .hidden()
-        )
+        .navigationDestination(isPresented: $goToBracket) {
+            TournamentBracketView(tournamentId: tournamentId)
+        }
         .background(Color.scoreBackground.ignoresSafeArea())
+        #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItem(placement: .scoreNavigationTrailing) {
                 if !isLocked && participants.count >= 1 {
                     EditButton()
                         .tint(Color.scorePrimary) // ✅ ensure visible
                 }
             }
         }
+        #endif
         .alert("Start with \(participants.count) of \(tournament?.expectedParticipantCount ?? 0) players?", isPresented: $showShortFieldAlert) {
             Button("Start") { start() }
             Button("Keep Adding", role: .cancel) { }
@@ -132,7 +133,9 @@ struct TournamentParticipantsView: View {
                         .foregroundColor(Color.scorePrimary.opacity(0.72))
                 )
                 .foregroundColor(Color.scorePrimary) // ✅ visible typed text
+                #if !os(macOS)
                 .textInputAutocapitalization(.words)
+                #endif
                 .disableAutocorrection(true)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 12)
@@ -192,6 +195,17 @@ struct TournamentParticipantsView: View {
                     .accessibilityLabel("Rename \(p.displayName)")
                 }
                 .listRowBackground(Color.white)
+                #if os(macOS)
+                .contextMenu {
+                    if !isLocked {
+                        Button("Delete", role: .destructive) {
+                            if let index = participants.firstIndex(where: { $0.id == p.id }) {
+                                deleteParticipants(at: IndexSet(integer: index))
+                            }
+                        }
+                    }
+                }
+                #endif
             }
             .onDelete(perform: isLocked ? nil : deleteParticipants)
         }

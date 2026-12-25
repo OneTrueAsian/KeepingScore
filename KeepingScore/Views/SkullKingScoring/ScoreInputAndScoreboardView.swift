@@ -66,15 +66,19 @@ struct ScoreInputAndScoreboardView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             focusedField = nil
+            #if canImport(UIKit)
             UIApplication.shared.endEditing()
+            #endif
         }
         .background(SkullKingTheme.backgroundGradient.ignoresSafeArea())
+        #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
         .skullKingAppearance()
         // Our own Back button, so a game in progress isn't dropped by one tap.
         .navigationBarBackButtonHidden(true)
         .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
+            ToolbarItem(placement: .scoreNavigationLeading) {
                 Button {
                     if hasProgressToLose { showLeaveAlert = true } else { dismiss() }
                 } label: {
@@ -119,7 +123,9 @@ struct ScoreInputAndScoreboardView: View {
                 Spacer()
                 Button("Done") {
                     focusedField = nil
+                    #if canImport(UIKit)
                     UIApplication.shared.endEditing()
+                    #endif
                 }
                 .tint(SkullKingTheme.accentGold)
             }
@@ -343,7 +349,9 @@ struct ScoreInputAndScoreboardView: View {
                                     set: { editedTotals[player.id] = $0 }
                                 )
                             )
+                            #if !os(macOS)
                             .keyboardType(.numbersAndPunctuation) // totals can be negative
+                            #endif
                             .multilineTextAlignment(.trailing)
                             .foregroundColor(SkullKingTheme.textPrimary)
                             .padding(.horizontal, 10)
@@ -391,7 +399,9 @@ struct ScoreInputAndScoreboardView: View {
         // Nothing is written until Save, so there is nothing to put back.
         isEditingScoreboard = false
         focusedField = nil
+        #if canImport(UIKit)
         UIApplication.shared.endEditing()
+        #endif
     }
 
     private func saveScoreboardEdit() {
@@ -410,7 +420,9 @@ struct ScoreInputAndScoreboardView: View {
         }
         isEditingScoreboard = false
         focusedField = nil
+        #if canImport(UIKit)
         UIApplication.shared.endEditing()
+        #endif
     }
 
     // MARK: - UI helpers
@@ -444,7 +456,9 @@ struct ScoreInputAndScoreboardView: View {
                 }
 
                 TextField("", text: text)
+                    #if !os(macOS)
                     .keyboardType(.numberPad)
+                    #endif
                     .foregroundColor(SkullKingTheme.textPrimary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
@@ -485,7 +499,9 @@ struct ScoreInputAndScoreboardView: View {
     private func remove(_ player: Player) {
         guard let index = gameManager.players.firstIndex(where: { $0.id == player.id }) else { return }
         focusedField = nil
+        #if canImport(UIKit)
         UIApplication.shared.endEditing()
+        #endif
         initializeArraysIfNeeded()
         // Anything typed means the cards are out, including the leaver's numbers.
         let midHand = hasTypedThisRound
@@ -580,12 +596,16 @@ struct ScoreInputAndScoreboardView: View {
         tricks = Array(repeating: "", count: gameManager.players.count)
         bonuses = Array(repeating: "", count: gameManager.players.count)
 
+        #if canImport(UIKit)
         let generator = UINotificationFeedbackGenerator()
         generator.notificationOccurred(.success)
+        #endif
 
         // dismiss keyboard after submitting
         focusedField = nil
+        #if canImport(UIKit)
         UIApplication.shared.endEditing()
+        #endif
 
         if gameManager.isGameOver {
             navigateToLeaderboard = true

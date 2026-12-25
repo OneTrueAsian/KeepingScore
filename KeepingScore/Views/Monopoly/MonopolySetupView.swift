@@ -49,7 +49,9 @@ struct MonopolySetupView: View {
                     }
                 }
             }
+            #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .navigationDestination(isPresented: $showGame) {
                 MonopolyScoreboardView()
                     .navigationBarBackButtonHidden(true)
@@ -189,7 +191,9 @@ struct MonopolySetupView: View {
                                     .foregroundColor(MonopolyTheme.textSecondary)
                             )
                                 .autocorrectionDisabled()
+                                #if !os(macOS)
                                 .textInputAutocapitalization(.words)
+                                #endif
                                 .font(.body)
                                 .foregroundColor(MonopolyTheme.textPrimary)
                                 .padding(.horizontal, 10)
@@ -298,9 +302,11 @@ private struct TokenPickerSheet: View {
             }
             .padding(24)
             .navigationTitle("Choose Token")
+            #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .scoreNavigationTrailing) {
                     Button("Done") { dismiss() }
                         .foregroundColor(MonopolyTheme.red)
                 }

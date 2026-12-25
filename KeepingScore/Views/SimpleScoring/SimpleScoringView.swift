@@ -58,9 +58,15 @@ struct SimpleScoringView: View {
             }
         }
         .background(Color.scoreBackground.ignoresSafeArea())
+        #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
+        #if !os(macOS)
         .toolbarBackground(Color.scoreBackground, for: .navigationBar)
+        #endif
+        #if !os(macOS)
         .toolbarBackground(.visible, for: .navigationBar)
+        #endif
         .tint(Color.scorePrimary)
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
@@ -295,14 +301,18 @@ struct SimpleScoringView: View {
                 .focused($focusedField, equals: field)
                 // Names must be kept exactly as typed.
                 .autocorrectionDisabled(field == .name)
+                #if !os(macOS)
                 .textInputAutocapitalization(field == .name ? .words : .never)
+                #endif
                 .onSubmit {
                     // Return adds the player and stays ready for the next name.
                     guard field == .name else { return }
                     addPlayer()
                     focusedField = .name
                 }
+                #if !os(macOS)
                 .keyboardType(isNumberPad ? .numberPad : .default)
+                #endif
                 .font(.body)
                 .foregroundColor(Color.scorePrimary)
                 .textFieldStyle(.plain)

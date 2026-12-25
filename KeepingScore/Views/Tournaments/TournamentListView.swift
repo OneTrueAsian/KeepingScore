@@ -47,9 +47,11 @@ struct TournamentListView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color.scoreBackground)
+        #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItem(placement: .scoreNavigationTrailing) {
                 HStack(spacing: 16) {
                     Button {
                         showDeleteAllConfirmation = true

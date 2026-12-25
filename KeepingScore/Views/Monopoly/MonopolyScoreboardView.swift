@@ -67,7 +67,9 @@ struct MonopolyScoreboardView: View {
                 }
             }
         }
-        .navigationBarHidden(true)
+        #if !os(macOS)
+        .toolbar(.hidden, for: .navigationBar)
+        #endif
         .sheet(item: $selectedPlayer, onDismiss: {
             // The results can't open over the player sheet, so they wait for it to close.
             if summaryPending {
@@ -287,9 +289,11 @@ private struct MonopolyGameSummaryView: View {
                 }
             }
             .navigationTitle("Final Results")
+            #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+                ToolbarItem(placement: .scoreNavigationLeading) {
                     Button("Close") { dismiss() }
                         .foregroundColor(MonopolyTheme.red)
                 }

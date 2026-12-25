@@ -66,7 +66,9 @@ struct TournamentMatchDetailView: View {
             .padding(.top, 8)
         }
         .background(Color.scoreBackground.ignoresSafeArea())
+        #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
         .navigationDestination(isPresented: $goToScoring) {
             scoringDestination()
         }
@@ -205,7 +207,9 @@ struct TournamentMatchDetailView: View {
                             get: { editScores[participantId] ?? "" },
                             set: { editScores[participantId] = $0 }
                         ), prompt: Text("Score").foregroundColor(Color.scorePrimary.opacity(0.72)))
+                        #if !os(macOS)
                         .keyboardType(.numbersAndPunctuation) // scores can be negative
+                        #endif
                         .multilineTextAlignment(.trailing)
                         .foregroundColor(Color.scorePrimary)
                         .frame(width: 70)

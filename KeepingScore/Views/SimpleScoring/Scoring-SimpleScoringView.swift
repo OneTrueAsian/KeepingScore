@@ -157,14 +157,20 @@ struct ScoringView: View {
         }
         .background(Color.scoreBackground.ignoresSafeArea())
         .navigationTitle("Simple Scoring")
+        #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
+        #if !os(macOS)
         .toolbarBackground(Color.scoreBackground, for: .navigationBar)
+        #endif
+        #if !os(macOS)
         .toolbarBackground(.visible, for: .navigationBar)
+        #endif
         .tint(.scorePrimary)
         // Our own Back button, so a game in progress isn't dropped by one tap.
         .navigationBarBackButtonHidden(true)
         .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
+            ToolbarItem(placement: .scoreNavigationLeading) {
                 Button {
                     if hasProgressToLose { showLeaveAlert = true } else { dismiss() }
                 } label: {
@@ -291,7 +297,9 @@ struct ScoringView: View {
                 get: { enteredPoints[player] ?? "" },
                 set: { enteredPoints[player] = $0 }
             ), prompt: Text("0").foregroundColor(.white.opacity(0.7)))
+            #if !os(macOS)
             .keyboardType(.numbersAndPunctuation) // scores can be negative
+            #endif
             .focused($isTyping)
             .multilineTextAlignment(.trailing)
             .frame(width: 80)
@@ -331,7 +339,9 @@ struct ScoringView: View {
                     get: { updatedScores[player] ?? "\(scores[player, default: 0])" },
                     set: { updatedScores[player] = $0 }
                 ))
+                #if !os(macOS)
                 .keyboardType(.numbersAndPunctuation)
+                #endif
                 .focused($isTyping)
                 .multilineTextAlignment(.trailing)
                 .frame(width: 80)
@@ -581,9 +591,11 @@ private struct SimpleScoringLeaderboardView: View {
                 }
             }
             .background(Color.scoreBackground.ignoresSafeArea())
+            #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .scoreNavigationTrailing) {
                     Button("Close") {
                         dismiss()
                     }

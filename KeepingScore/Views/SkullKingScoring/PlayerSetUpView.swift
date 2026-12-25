@@ -16,7 +16,9 @@ struct PlayerSetupView: View {
                 Section(header: Text("Names")) {
                     ForEach(0..<playerCount, id: \.self) { index in
                         TextField("Player \(index + 1)", text: $playerNames[index])
+                            #if !os(macOS)
                             .textInputAutocapitalization(.words)
+                            #endif
                     }
                 }
             }
@@ -27,7 +29,9 @@ struct PlayerSetupView: View {
             .padding(.horizontal)
         }
         .navigationTitle("Player Setup")
+        #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
         .alert("Error", isPresented: $showError) {
             Button("OK", role: .cancel) { }
         } message: {

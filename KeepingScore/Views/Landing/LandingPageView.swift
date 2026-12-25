@@ -78,7 +78,9 @@ struct LandingPageView: View {
             }
             .background(Color.scoreBackground.ignoresSafeArea())
             .navigationTitle("")
+            #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
         }
     }
 
@@ -151,4 +153,22 @@ struct GameCardView: View {
 #Preview {
     LandingPageView()
         .environmentObject(GameManager())
+}
+
+extension ToolbarItemPlacement {
+    static var scoreNavigationLeading: Self {
+        #if os(macOS)
+        .cancellationAction
+        #else
+        .topBarLeading
+        #endif
+    }
+
+    static var scoreNavigationTrailing: Self {
+        #if os(macOS)
+        .primaryAction
+        #else
+        .topBarTrailing
+        #endif
+    }
 }

@@ -59,7 +59,9 @@ struct TournamentSetupView: View {
                             prompt: Text("Tournament")
                                 .foregroundColor(Color.scorePrimary.opacity(0.72))
                         )
+                            #if !os(macOS)
                             .textInputAutocapitalization(.words)
+                            #endif
                             .disableAutocorrection(true)
                             .padding()
                             .background(Color.white)
@@ -102,7 +104,9 @@ struct TournamentSetupView: View {
 
                         TextField("", text: $participantCountText, prompt: Text("Number of participants")
                             .foregroundColor(Color.scorePrimary.opacity(0.72)))
+                            #if !os(macOS)
                             .keyboardType(.numberPad)
+                            #endif
                             .foregroundColor(.black)
                             .padding()
                             .background(Color.white)
@@ -112,19 +116,6 @@ struct TournamentSetupView: View {
                                     .stroke(isValid ? Color.scorePrimary.opacity(0.15) : Color.red.opacity(0.4), lineWidth: 1)
                             )
                     }
-
-                    NavigationLink(
-                        destination: Group {
-                            if let id = createdTournamentId {
-                                TournamentParticipantsView(tournamentId: id)
-                            }
-                        },
-                        isActive: Binding(
-                            get: { createdTournamentId != nil },
-                            set: { if !$0 { createdTournamentId = nil } }
-                        )
-                    ) { EmptyView() }
-                    .hidden()
 
                     Button {
                         let trimmed = nameText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -159,14 +150,17 @@ struct TournamentSetupView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Color.scoreBackground.ignoresSafeArea())
+        #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItem(placement: .scoreNavigationTrailing) {
                 Button("History") {
                     goToHistory = true
                 }
                 .foregroundColor(Color.scorePrimary)
             }
+            #if canImport(UIKit)
             // The number pad has no return key.
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -174,6 +168,10 @@ struct TournamentSetupView: View {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 }
             }
+            #endif
+        }
+        .navigationDestination(item: $createdTournamentId) { id in
+            TournamentParticipantsView(tournamentId: id)
         }
         .navigationDestination(isPresented: $goToHistory) {
             TournamentListView()

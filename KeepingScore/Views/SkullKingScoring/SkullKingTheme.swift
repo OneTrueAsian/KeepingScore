@@ -80,7 +80,9 @@ extension View {
     func skullKingAppearance() -> some View {
         environment(\.colorScheme, .dark)
             .preference(key: NavyScreenKey.self, value: true)
+            #if !os(macOS)
             .toolbarColorScheme(.dark, for: .navigationBar)
+            #endif
             .tint(SkullKingTheme.accentGold)
     }
 }

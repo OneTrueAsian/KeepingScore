@@ -22,6 +22,8 @@ struct TournamentView: View {
         }
         .padding()
         .background(Color.scoreBackground.ignoresSafeArea())
+        #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 }

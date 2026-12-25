@@ -49,9 +49,11 @@ struct MonopolyPropertyView: View {
                     }
                 }
             }
+            #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+                ToolbarItem(placement: .scoreNavigationLeading) {
                     Button("Done") { dismiss() }
                         .foregroundColor(MonopolyTheme.red)
                 }
@@ -577,9 +579,11 @@ struct ClaimPropertySheet: View {
                 }
             }
             .navigationTitle("Claim Property")
+            #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .scoreNavigationTrailing) {
                     Button("Cancel") { dismiss() }
                         .foregroundColor(MonopolyTheme.red)
                 }
@@ -698,9 +702,11 @@ struct PropertyTransferSheet: View {
                 }
             }
             .navigationTitle("Transfer Property")
+            #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+                ToolbarItem(placement: .scoreNavigationLeading) {
                     Button("Cancel") { dismiss() }
                         .foregroundColor(MonopolyTheme.red)
                 }

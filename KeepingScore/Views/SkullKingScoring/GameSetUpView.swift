@@ -21,12 +21,6 @@ struct GameSetupView: View {
                 }
                 .buttonStyle(SkullKingPrimaryButtonStyle())
                 .padding(.top, 6)
-                // Navigation (kept minimal to avoid behavior changes)
-                NavigationLink(
-                    destination: ScoreInputAndScoreboardView().environmentObject(gameManager),
-                    isActive: $navigateToScoreboard
-                ) { EmptyView() }
-                .hidden()
                 Spacer(minLength: 24)
             }
             .padding()
@@ -34,8 +28,13 @@ struct GameSetupView: View {
             .frame(maxWidth: .infinity)
         }
         .background(SkullKingTheme.backgroundGradient.ignoresSafeArea())
+        #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
         .skullKingAppearance()
+        .navigationDestination(isPresented: $navigateToScoreboard) {
+            ScoreInputAndScoreboardView().environmentObject(gameManager)
+        }
         .alert("Error", isPresented: $showError) {
             Button("OK", role: .cancel) { }
         } message: {
@@ -162,7 +161,9 @@ struct GameSetupView: View {
                     .padding(.vertical, 12)
             }
             TextField("", text: text)
+                #if !os(macOS)
                 .textInputAutocapitalization(.words)
+                #endif
                 .autocorrectionDisabled()
                 .foregroundColor(SkullKingTheme.textPrimary)
                 .padding(.horizontal, 14)

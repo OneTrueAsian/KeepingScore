@@ -79,7 +79,9 @@ struct TournamentBracketView: View {
             }
         }
         .background(Color.scoreBackground.ignoresSafeArea())
+        #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
         .navigationDestination(item: $openMatchId) { matchId in
             if let tournamentId {
                 TournamentMatchDetailView(tournamentId: tournamentId, matchId: matchId)
