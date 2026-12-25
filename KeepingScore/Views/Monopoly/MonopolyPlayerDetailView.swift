@@ -10,6 +10,7 @@ struct MonopolyPlayerDetailView: View {
     @State private var showPropertyView = false
     @State private var showBankruptAlert = false
     @State private var showRecoverAlert = false
+    @State private var showLeaveAlert = false
 
     private var current: MonopolyPlayer {
         manager.players.first(where: { $0.id == player.id }) ?? player
@@ -26,7 +27,10 @@ struct MonopolyPlayerDetailView: View {
                     ScrollView {
                         VStack(spacing: 16) {
                             playerHeaderCard
-                            actionButtons
+                            // A player who has left has nothing to manage; Undo brings them back.
+                            if current.hasLeft != true {
+                                actionButtons
+                            }
                             transactionHistory
                         }
                         .padding(16)
@@ -59,7 +63,16 @@ struct MonopolyPlayerDetailView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("All of \(current.name)'s properties will be returned to the bank.")
+                Text("\(manager.playerCash(for: current.id).asCurrency) and all of \(current.name)'s properties will be returned to the bank.")
+            }
+            .alert("\(current.name) is leaving?", isPresented: $showLeaveAlert) {
+                Button("Leave Game", role: .destructive) {
+                    manager.playerLeft(current.id)
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(leaveMessage)
             }
             .alert("Recover Player?", isPresented: $showRecoverAlert) {
                 Button("Recover") { manager.recoverPlayer(current.id) }
@@ -87,7 +100,7 @@ struct MonopolyPlayerDetailView: View {
                                 .font(.title2.bold())
                                 .foregroundColor(MonopolyTheme.textPrimary)
                             if current.isBankrupt {
-                                Text("BANKRUPT")
+                                Text(current.outLabel)
                                     .font(.caption.bold())
                                     .foregroundColor(.white)
                                     .padding(.horizontal, 6)
@@ -109,17 +122,17 @@ struct MonopolyPlayerDetailView: View {
                 HStack(spacing: 0) {
                     statCell(
                         value: "\(manager.properties(for: current.id).count)",
-                        label: "Properties"
+                        label: manager.properties(for: current.id).count == 1 ? "Property" : "Properties"
                     )
                     Divider().frame(height: 40)
                     statCell(
                         value: "\(manager.totalHouses(for: current.id))",
-                        label: "Houses"
+                        label: manager.totalHouses(for: current.id) == 1 ? "House" : "Houses"
                     )
                     Divider().frame(height: 40)
                     statCell(
                         value: "\(manager.totalHotels(for: current.id))",
-                        label: "Hotels"
+                        label: manager.totalHotels(for: current.id) == 1 ? "Hotel" : "Hotels"
                     )
                     Divider().frame(height: 40)
                     statCell(
@@ -152,6 +165,11 @@ struct MonopolyPlayerDetailView: View {
                             .font(.caption)
                             .foregroundColor(MonopolyTheme.textSecondary)
                     }
+
+                    Text("Cash, property and buildings. Mortgaged property counts at its mortgage value.")
+                        .font(.caption2)
+                        .foregroundColor(MonopolyTheme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
             .padding(16)
@@ -165,6 +183,8 @@ struct MonopolyPlayerDetailView: View {
                 .foregroundColor(MonopolyTheme.textPrimary)
             Text(label)
                 .font(.caption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
                 .foregroundColor(MonopolyTheme.textSecondary)
         }
         .frame(maxWidth: .infinity)
@@ -173,6 +193,27 @@ struct MonopolyPlayerDetailView: View {
     // MARK: - Action Buttons
 
     private var actionButtons: some View {
+        VStack(spacing: 10) {
+            // Someone who is bankrupt can only be brought back.
+            if current.isBankrupt {
+                Button("Recover Player") {
+                    showRecoverAlert = true
+                }
+                .buttonStyle(MonopolyGreenButtonStyle())
+            } else {
+                solventActions
+            }
+
+            if manager.canGoOut(current.id) || current.isBankrupt {
+                Button("Leave Game") {
+                    showLeaveAlert = true
+                }
+                .buttonStyle(MonopolyGrayButtonStyle())
+            }
+        }
+    }
+
+    private var solventActions: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 Button("+ Add Money") {
@@ -212,18 +253,19 @@ struct MonopolyPlayerDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if current.isBankrupt {
-                Button("Recover Player") {
-                    showRecoverAlert = true
-                }
-                .buttonStyle(MonopolyGreenButtonStyle())
-            } else {
+            if manager.canGoOut(current.id) {
                 Button("Mark Bankrupt") {
                     showBankruptAlert = true
                 }
                 .buttonStyle(MonopolyRedButtonStyle())
             }
         }
+    }
+
+    private var leaveMessage: String {
+        let count = manager.properties(for: current.id).count
+        let cash = manager.playerCash(for: current.id).asCurrency
+        return "\(cash) and \(count) \(count == 1 ? "property" : "properties") go back to the bank, along with any houses, hotels and jail cards."
     }
 
     // MARK: - Transaction History
@@ -267,7 +309,9 @@ private struct TransactionRow: View {
             Text(transaction.amount > 0 ? "+ \(transaction.amount.asCurrency)" : "– \(abs(transaction.amount).asCurrency)")
                 .font(.subheadline.bold())
                 .foregroundColor(transaction.amount > 0 ? MonopolyTheme.green : MonopolyTheme.red)
-                .frame(width: 90, alignment: .leading)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minWidth: 90, alignment: .leading)
 
             Text(transaction.label)
                 .font(.subheadline)
@@ -303,6 +347,7 @@ struct MoneyInputSheet: View {
     @State private var amountText: String = ""
     @State private var label: String = ""
     @FocusState private var isAmountFieldFocused: Bool
+    @Environment(\.hasRoomForPinnedFooter) private var pinsFooter
 
     private let quickAmounts = [1, 5, 10, 20, 50, 100, 500]
     private var commonLabels: [String] {
@@ -312,7 +357,19 @@ struct MoneyInputSheet: View {
     private var amount: Int { Int(amountText) ?? 0 }
     private var currentCash: Int { manager.playerCash(for: player.id) }
     private var isValid: Bool {
-        amount > 0 && !label.isEmpty && (mode == .add || amount <= currentCash)
+        problem == nil
+    }
+    /// Why the button is disabled, or nil when it can be used.
+    private var problem: String? {
+        if isTooLarge(amountText) { return "That amount is too large." }
+        if amount <= 0 { return "Enter an amount." }
+        if mode == .deduct && amount > currentCash { return "Only \(currentCash.asCurrency) available." }
+        return nil
+    }
+    private var savedLabel: String {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return mode == .add ? "Added money" : "Deducted money"
     }
     private var title: String { mode == .add ? "Add Money" : "Deduct Money" }
     private var quickAmountPrefix: String { mode == .add ? "+" : "-" }
@@ -322,7 +379,20 @@ struct MoneyInputSheet: View {
     }
 
     private func addQuickAmount(_ quickAmount: Int) {
+        guard amount <= Limits.maxEntry - quickAmount else { return }
         setAmount(amount + quickAmount)
+    }
+
+    private var footer: some View {
+        VStack(spacing: 6) {
+            if let problem {
+                Text(problem)
+                    .font(.footnote)
+                    .foregroundColor(MonopolyTheme.textSecondary)
+            }
+            confirmButton
+        }
+        .frame(maxWidth: .infinity)
     }
 
     var body: some View {
@@ -330,6 +400,7 @@ struct MoneyInputSheet: View {
             ZStack {
                 MonopolyTheme.boardCream.ignoresSafeArea()
 
+                ScrollView {
                 VStack(spacing: 20) {
                     // Amount display
                     MonopolyCard {
@@ -342,7 +413,7 @@ struct MoneyInputSheet: View {
                                 "",
                                 text: $amountText,
                                 prompt: Text("Tap to enter an amount")
-                                    .foregroundColor(MonopolyTheme.textSecondary.opacity(0.75))
+                                    .foregroundColor(MonopolyTheme.textSecondary)
                             )
                                 .keyboardType(.numberPad)
                                 .multilineTextAlignment(.center)
@@ -386,6 +457,8 @@ struct MoneyInputSheet: View {
                                     } label: {
                                         Text("\(quickAmountPrefix)\(amt)")
                                             .font(.subheadline.bold())
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.4)
                                             .foregroundColor(mode == .add ? .white : MonopolyTheme.red)
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 8)
@@ -402,7 +475,7 @@ struct MoneyInputSheet: View {
                     // Label
                     MonopolyCard {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("Description")
+                            Text("Description (optional)")
                                 .font(.subheadline.bold())
                                 .foregroundColor(MonopolyTheme.textSecondary)
 
@@ -431,7 +504,7 @@ struct MoneyInputSheet: View {
                                 "",
                                 text: $label,
                                 prompt: Text("e.g. Rent from Boardwalk")
-                                    .foregroundColor(MonopolyTheme.textSecondary.opacity(0.75))
+                                    .foregroundColor(MonopolyTheme.textSecondary)
                             )
                                 .font(.body)
                                 .foregroundColor(MonopolyTheme.textPrimary)
@@ -443,10 +516,19 @@ struct MoneyInputSheet: View {
                         .padding(16)
                     }
 
-                    // Confirm button
-                    confirmButton
+                    if !pinsFooter { footer }
                 }
                 .padding(16)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge: .bottom) {
+                    if pinsFooter {
+                        footer
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(MonopolyTheme.boardCream)
+                    }
+                }
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -458,16 +540,13 @@ struct MoneyInputSheet: View {
             }
         }
         .presentationDetents([.large])
-        .onTapGesture {
-            isAmountFieldFocused = false
-        }
     }
 
     @ViewBuilder
     private var confirmButton: some View {
         if mode == .add {
             Button {
-                if manager.addCash(to: player.id, amount: amount, label: label) {
+                if manager.addCash(to: player.id, amount: amount, label: savedLabel) {
                     dismiss()
                 }
             } label: { Text(title) }
@@ -476,7 +555,7 @@ struct MoneyInputSheet: View {
             .opacity(isValid ? 1 : 0.5)
         } else {
             Button {
-                if manager.deductCash(from: player.id, amount: amount, label: label) {
+                if manager.deductCash(from: player.id, amount: amount, label: savedLabel) {
                     dismiss()
                 }
             } label: { Text(title) }
@@ -497,13 +576,21 @@ struct TransferSheet: View {
     @State private var amountText: String = ""
     @State private var selectedRecipientId: UUID? = nil
     @FocusState private var isAmountFieldFocused: Bool
+    @Environment(\.hasRoomForPinnedFooter) private var pinsFooter
 
     private var amount: Int { Int(amountText) ?? 0 }
     private var otherPlayers: [MonopolyPlayer] {
         manager.players.filter { $0.id != fromPlayer.id && !$0.isBankrupt }
     }
     private var currentCash: Int { manager.playerCash(for: fromPlayer.id) }
-    private var isValid: Bool { amount > 0 && amount <= currentCash && selectedRecipientId != nil }
+    private var isValid: Bool { problem == nil }
+    private var problem: String? {
+        if isTooLarge(amountText) { return "That amount is too large." }
+        if amount <= 0 { return "Enter an amount." }
+        if amount > currentCash { return "Only \(currentCash.asCurrency) available." }
+        if selectedRecipientId == nil { return "Choose who to pay." }
+        return nil
+    }
     private let quickAmounts = [1, 5, 10, 20, 50, 100, 500]
 
     private func setAmount(_ newValue: Int) {
@@ -511,7 +598,30 @@ struct TransferSheet: View {
     }
 
     private func addQuickAmount(_ quickAmount: Int) {
+        guard amount <= Limits.maxEntry - quickAmount else { return }
         setAmount(amount + quickAmount)
+    }
+
+    private var footer: some View {
+        VStack(spacing: 6) {
+            if let problem {
+                Text(problem)
+                    .font(.footnote)
+                    .foregroundColor(MonopolyTheme.textSecondary)
+            }
+            Button {
+                guard let toId = selectedRecipientId else { return }
+                if manager.transfer(from: fromPlayer.id, to: toId, amount: amount) {
+                    dismiss()
+                }
+            } label: {
+                Text("Transfer")
+            }
+            .buttonStyle(MonopolyBlueButtonStyle())
+            .disabled(!isValid)
+            .opacity(isValid ? 1 : 0.5)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     var body: some View {
@@ -519,6 +629,7 @@ struct TransferSheet: View {
             ZStack {
                 MonopolyTheme.boardCream.ignoresSafeArea()
 
+                ScrollView {
                 VStack(spacing: 20) {
                     // Amount
                     MonopolyCard {
@@ -531,7 +642,7 @@ struct TransferSheet: View {
                                 "",
                                 text: $amountText,
                                 prompt: Text("Tap to enter an amount")
-                                    .foregroundColor(MonopolyTheme.textSecondary.opacity(0.75))
+                                    .foregroundColor(MonopolyTheme.textSecondary)
                             )
                                 .keyboardType(.numberPad)
                                 .multilineTextAlignment(.center)
@@ -568,6 +679,8 @@ struct TransferSheet: View {
                                 } label: {
                                     Text("-\(amt)")
                                         .font(.subheadline.bold())
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.4)
                                         .foregroundColor(MonopolyTheme.red)
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 8)
@@ -595,7 +708,7 @@ struct TransferSheet: View {
                                     selectedRecipientId = player.id
                                 } label: {
                                     HStack(spacing: 12) {
-                                        Text(player.token).font(.title2)
+                                        Text(player.token).font(.title2).fixedSize()
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(player.name)
                                                 .font(.headline)
@@ -612,6 +725,7 @@ struct TransferSheet: View {
                                     }
                                     .padding(.horizontal, 16)
                                     .padding(.vertical, 12)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
 
@@ -622,20 +736,19 @@ struct TransferSheet: View {
                         }
                     }
 
-                    // Confirm
-                    Button {
-                        guard let toId = selectedRecipientId else { return }
-                        if manager.transfer(from: fromPlayer.id, to: toId, amount: amount) {
-                            dismiss()
-                        }
-                    } label: {
-                        Text("Transfer")
-                    }
-                    .buttonStyle(MonopolyBlueButtonStyle())
-                    .disabled(!isValid)
-                    .opacity(isValid ? 1 : 0.5)
+                    if !pinsFooter { footer }
                 }
                 .padding(16)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge: .bottom) {
+                    if pinsFooter {
+                        footer
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(MonopolyTheme.boardCream)
+                    }
+                }
             }
             .navigationTitle("Transfer")
             .navigationBarTitleDisplayMode(.inline)
@@ -646,10 +759,12 @@ struct TransferSheet: View {
                 }
             }
         }
-        .onTapGesture {
-            isAmountFieldFocused = false
-        }
     }
+}
+
+/// True for a long run of digits that is past what the game will take.
+private func isTooLarge(_ text: String) -> Bool {
+    !text.isEmpty && text.allSatisfy(\.isNumber) && Limits.number(text) == nil
 }
 
 #Preview {

@@ -95,7 +95,7 @@ struct MonopolyPropertyView: View {
                 Spacer()
 
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(ownedProps.count) Properties")
+                    Text("\(ownedProps.count) \(ownedProps.count == 1 ? "Property" : "Properties")")
                         .font(.caption.bold())
                         .foregroundColor(MonopolyTheme.textSecondary)
                     HStack(spacing: 8) {
@@ -228,14 +228,16 @@ private struct PropertyCard: View {
     let onTransfer: () -> Void
 
     @State private var showSellAlert = false
+    @State private var showBuildingsAlert = false
     @State private var showRentTable = false
 
     private var canBuildDevelopment: Bool { manager.canAddHouse(to: property.id) }
     private var canSellDevelopment: Bool { manager.canRemoveHouse(from: property.id) }
 
-    private var mortgageCost: Int {
-        Int(Double(property.mortgageValue) * 1.1)
-    }
+    private var mortgageCost: Int { property.unmortgageCost }
+    private var groupHasBuildings: Bool { manager.hasBuildings(inGroupOf: property.id) }
+    /// A mortgaged property has already paid out, so selling it pays nothing more.
+    private var saleValue: Int { property.isMortgaged ? 0 : property.mortgageValue }
 
     private var canAffordUnmortgage: Bool {
         manager.playerCash(for: player.id) >= mortgageCost
@@ -321,7 +323,7 @@ private struct PropertyCard: View {
                     // Action buttons
                     if !property.isMortgaged && property.colorGroup.canHaveHouses {
                         HStack(spacing: 8) {
-                            Button(property.houses == 4 ? "+ Hotel (\(property.houseCost.asCurrency))" : "+ House (\(property.houseCost.asCurrency))") {
+                            Button(property.houses == 5 ? "Fully built" : property.houses == 4 ? "+ Hotel (\(property.houseCost.asCurrency))" : "+ House (\(property.houseCost.asCurrency))") {
                                 manager.addHouse(to: property.id)
                             }
                             .buttonStyle(MonopolySmallGreenButtonStyle())
@@ -337,34 +339,60 @@ private struct PropertyCard: View {
                         }
                     }
 
+                    if groupHasBuildings {
+                        Button("Sell all \(property.colorGroup.displayName) buildings (\(manager.buildingSaleValue(of: property.colorGroup).asCurrency))") {
+                            showBuildingsAlert = true
+                        }
+                        .buttonStyle(MonopolySmallRedButtonStyle())
+
+                        Text("Sell the buildings before trading or selling this set.")
+                            .font(.caption2)
+                            .foregroundColor(MonopolyTheme.textSecondary)
+                    }
+
                     HStack(spacing: 8) {
                         Button(property.isMortgaged ? "Unmortgage" : "Mortgage") {
                             manager.toggleMortgage(for: property.id)
                         }
                         .buttonStyle(MonopolySmallGrayButtonStyle())
                         .disabled(!canMortgageProperty)
+                        .opacity(canMortgageProperty ? 1 : 0.5)
 
                         Button("Transfer") {
                             onTransfer()
                         }
                         .buttonStyle(MonopolySmallGrayButtonStyle())
+                        .disabled(groupHasBuildings)
+                        .opacity(groupHasBuildings ? 0.5 : 1)
 
                         Button("Sell") {
                             showSellAlert = true
                         }
                         .buttonStyle(MonopolySmallRedButtonStyle())
+                        .disabled(groupHasBuildings)
+                        .opacity(groupHasBuildings ? 0.5 : 1)
                     }
                 }
                 .padding(12)
             }
         }
         .alert("Sell Property?", isPresented: $showSellAlert) {
-            Button("Sell for \(property.mortgageValue.asCurrency)", role: .destructive) {
+            Button("Sell for \(saleValue.asCurrency)", role: .destructive) {
                 manager.sellPropertyToBank(property.id)
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Return \(property.name) to the bank for \(property.mortgageValue.asCurrency).")
+            Text(property.isMortgaged
+                 ? "\(property.name) is mortgaged, so the bank takes it back for nothing."
+                 : "Return \(property.name) to the bank for \(saleValue.asCurrency).")
+        }
+        .alert("Sell all buildings?", isPresented: $showBuildingsAlert) {
+            Button("Sell for \(manager.buildingSaleValue(of: property.colorGroup).asCurrency)", role: .destructive) {
+                manager.sellAllBuildings(of: property.colorGroup)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Every house and hotel on the \(property.colorGroup.displayName) set goes back to the bank at half price.")
         }
     }
 }
@@ -569,6 +597,18 @@ struct PropertyTransferSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedRecipientId: UUID? = nil
+    @Environment(\.hasRoomForPinnedFooter) private var pinsFooter
+
+    private var confirmButton: some View {
+        Button("Confirm Transfer") {
+            guard let recipId = selectedRecipientId else { return }
+            manager.transferProperty(propertyId, to: recipId)
+            dismiss()
+        }
+        .buttonStyle(MonopolyGreenButtonStyle())
+        .disabled(selectedRecipientId == nil)
+        .opacity(selectedRecipientId == nil ? 0.5 : 1)
+    }
 
     private var property: MonopolyProperty? {
         manager.properties.first(where: { $0.id == propertyId })
@@ -582,6 +622,7 @@ struct PropertyTransferSheet: View {
             ZStack {
                 MonopolyTheme.boardCream.ignoresSafeArea()
 
+                ScrollView {
                 VStack(spacing: 16) {
                     if let prop = property {
                         // Property header
@@ -619,7 +660,7 @@ struct PropertyTransferSheet: View {
                                         selectedRecipientId = p.id
                                     } label: {
                                         HStack(spacing: 12) {
-                                            Text(p.token).font(.title2)
+                                            Text(p.token).font(.title2).fixedSize()
                                             Text(p.name)
                                                 .font(.headline)
                                                 .foregroundColor(MonopolyTheme.textPrimary)
@@ -631,6 +672,7 @@ struct PropertyTransferSheet: View {
                                         }
                                         .padding(.horizontal, 16)
                                         .padding(.vertical, 12)
+                                        .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                     if p.id != otherPlayers.last?.id {
@@ -641,18 +683,19 @@ struct PropertyTransferSheet: View {
                         }
                     }
 
-                    Button("Confirm Transfer") {
-                        guard let recipId = selectedRecipientId else { return }
-                        manager.transferProperty(propertyId, to: recipId)
-                        dismiss()
-                    }
-                    .buttonStyle(MonopolyGreenButtonStyle())
-                    .disabled(selectedRecipientId == nil)
-                    .opacity(selectedRecipientId == nil ? 0.5 : 1)
-
-                    Spacer()
+                    if !pinsFooter { confirmButton }
                 }
                 .padding(16)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    if pinsFooter {
+                        confirmButton
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity)
+                            .background(MonopolyTheme.boardCream)
+                    }
+                }
             }
             .navigationTitle("Transfer Property")
             .navigationBarTitleDisplayMode(.inline)

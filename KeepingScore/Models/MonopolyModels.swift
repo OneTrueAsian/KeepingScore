@@ -32,6 +32,11 @@ struct MonopolyPlayer: Identifiable, Codable, Equatable {
     var bankruptcyOrder: Int?
     var getOutOfJailFreeCards: Int
     var transactions: [MonopolyTransaction]
+    /// Set when the player leaves mid-game. Optional so older saved games still load.
+    var hasLeft: Bool?
+
+    /// Badge for a player who is out of the game.
+    var outLabel: String { hasLeft == true ? "LEFT" : "BANKRUPT" }
 
     init(
         id: UUID = UUID(),
@@ -146,6 +151,9 @@ struct MonopolyProperty: Identifiable, Codable, Equatable {
     var houses: Int        // 0-4 = houses, 5 = hotel
     var ownerId: UUID?     // nil = bank
     var rentValues: RentValues
+
+    /// The mortgage plus 10% interest, rounded up as the official rules do.
+    var unmortgageCost: Int { mortgageValue + (mortgageValue + 9) / 10 }
 
     var hasHotel: Bool  { houses == 5 }
     var houseCount: Int { houses == 5 ? 0 : houses }

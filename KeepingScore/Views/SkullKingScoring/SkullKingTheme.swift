@@ -10,8 +10,9 @@ enum SkullKingTheme {
     static let textPrimary = Color(hex: "#F4F1EC")   // bone white
     static let textSecondary = Color(hex: "#A8B0BC") // muted rope
     static let accentGold = Color(hex: "#D4AF37")
-    static let accentBlue = Color(hex: "#2F81F7")
+    static let accentBlue = Color(hex: "#1A66D6")
     static let dangerRed = Color(hex: "#B33A3A")
+    static let dangerText = Color(hex: "#F07A7A")    // red text on navy/card
     static let divider = Color.white.opacity(0.10)
     static var backgroundGradient: LinearGradient {
         LinearGradient(
@@ -64,7 +65,7 @@ struct SkullKingDestructiveButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
-            .foregroundColor(SkullKingTheme.dangerRed)
+            .foregroundColor(SkullKingTheme.dangerText)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity)
             .opacity(configuration.isPressed ? 0.85 : 1.0)
@@ -72,3 +73,34 @@ struct SkullKingDestructiveButtonStyle: ButtonStyle {
 }
 
 
+
+extension View {
+    /// Skull King screens are navy, so system controls need the dark appearance
+    /// even though the rest of the app is light.
+    func skullKingAppearance() -> some View {
+        environment(\.colorScheme, .dark)
+            .preference(key: NavyScreenKey.self, value: true)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .tint(SkullKingTheme.accentGold)
+    }
+}
+
+/// Set by navy screens so the app root can switch the window (and status bar) to dark.
+struct NavyScreenKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+/// Classic / Rascal choice, shown wherever a Skull King game is set up.
+struct SkullKingScoringPicker: View {
+    @Binding var scoring: SkullKingScoring
+
+    var body: some View {
+        Picker("Scoring", selection: $scoring) {
+            ForEach(SkullKingScoring.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
+}

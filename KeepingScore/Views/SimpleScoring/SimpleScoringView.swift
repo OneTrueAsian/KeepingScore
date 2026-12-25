@@ -17,31 +17,69 @@ struct SimpleScoringView: View {
 
     @State private var numberOfRounds: String = ""
     @State private var showInfoAlert = false
+    @State private var duplicateName: String? = nil
     @State private var isIndefiniteRounds: Bool = false
 
+    private enum Field { case rounds, name }
+    @FocusState private var focusedField: Field?
+
+    private var roundCount: Int? {
+        Int(numberOfRounds).flatMap { (1...Limits.maxRounds).contains($0) ? $0 : nil }
+    }
+
     private var isStartDisabled: Bool {
-        players.isEmpty || (!isIndefiniteRounds && Int(numberOfRounds) == nil)
+        players.count < 2 || (!isIndefiniteRounds && roundCount == nil)
+    }
+
+    private func showNameField(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            withAnimation { proxy.scrollTo("addPlayer", anchor: .center) }
+        }
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                headerSection
-                roundsSection
-                playersSection
-                startButton
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 24) {
+                    headerSection
+                    roundsSection
+                    playersSection
+                    startButton
+                }
+                .padding()
             }
-            .padding()
+            // The keyboard's Done bar would otherwise sit on top of the name field.
+            .onChange(of: focusedField) { _, field in
+                if field == .name { showNameField(proxy) }
+            }
+            // Adding a player moves the screen, so bring the field back again.
+            .onChange(of: players.count) { _, _ in
+                if focusedField == .name { showNameField(proxy) }
+            }
         }
         .background(Color.scoreBackground.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Color.scoreBackground, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .tint(Color.scorePrimary)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focusedField = nil }
+            }
+        }
         .alert("Rounds Info", isPresented: $showInfoAlert) {
             Button("OK", role: .cancel) { }
         } message: {
             Text("Enter how many rounds you want to play, or turn on 'Indefinite' to just keep scoring until you stop.")
+        }
+        .alert("Duplicate name", isPresented: Binding(
+            get: { duplicateName != nil },
+            set: { if !$0 { duplicateName = nil } }
+        )) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("\"\(duplicateName ?? "")\" is already in the list. Use a different name.")
         }
         .onAppear {
             if !preloadedPlayers.isEmpty && players.isEmpty {
@@ -51,7 +89,7 @@ struct SimpleScoringView: View {
         .navigationDestination(isPresented: $navigateToScoring) {
             ScoringView(
                 players: players,
-                totalRounds: isIndefiniteRounds ? -1 : (Int(numberOfRounds) ?? 0),
+                totalRounds: isIndefiniteRounds ? -1 : (roundCount ?? 1),
                 tournamentContext: tournamentContext
             )
         }
@@ -61,11 +99,13 @@ struct SimpleScoringView: View {
 
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Set Up Your Game")
+            Text(tournamentContext == nil ? "Set Up Your Game" : "Match Setup")
                 .font(.title.bold())
                 .foregroundColor(Color.scorePrimary)
 
-            Text("Add players and pick how many rounds to track.")
+            Text(tournamentContext == nil
+                 ? "Add players and pick how many rounds to track."
+                 : "Pick how many rounds this match lasts.")
                 .font(.subheadline)
                 .foregroundColor(Color.scorePrimary.opacity(0.8))
         }
@@ -87,6 +127,8 @@ struct SimpleScoringView: View {
                     Image(systemName: "info.circle.fill")
                         .imageScale(.medium)
                         .foregroundColor(Color.scoreSecondaryAction)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -130,8 +172,15 @@ struct SimpleScoringView: View {
                 styledTextField(
                     placeholder: "Number of rounds",
                     text: $numberOfRounds,
-                    isNumberPad: true
+                    isNumberPad: true,
+                    field: .rounds
                 )
+
+                if !numberOfRounds.isEmpty && roundCount == nil {
+                    Text("Enter 1 to \(Limits.maxRounds) rounds.")
+                        .font(.caption)
+                        .foregroundColor(Color.scoreDestructive)
+                }
             }
         }
     }
@@ -150,24 +199,37 @@ struct SimpleScoringView: View {
                     .font(.subheadline)
             }
 
-            HStack(spacing: 12) {
-                styledTextField(
-                    placeholder: "Enter player name",
-                    text: $newPlayer,
-                    isNumberPad: false
-                )
+            // A tournament match has fixed players.
+            if tournamentContext == nil {
+                HStack(spacing: 12) {
+                    styledTextField(
+                        placeholder: "Enter player name",
+                        text: $newPlayer,
+                        isNumberPad: false,
+                        field: .name
+                    )
 
-                Button {
-                    addPlayer()
-                } label: {
-                    HStack {
-                        Image(systemName: "plus.circle.fill")
-                        Text("Add")
+                    Button {
+                        addPlayer()
+                    } label: {
+                        HStack {
+                            Image(systemName: "plus.circle.fill")
+                            Text("Add")
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.scoreSecondaryAction)
+                    .disabled(newPlayer.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.scoreSecondaryAction)
-                .disabled(newPlayer.trimmingCharacters(in: .whitespaces).isEmpty)
+                .id("addPlayer")
+            }
+
+            if players.count < 2 {
+                Text("Add at least 2 players.")
+                    .font(.caption)
+                    .foregroundColor(Color.scorePrimary.opacity(0.75))
             }
 
             if !players.isEmpty {
@@ -179,13 +241,17 @@ struct SimpleScoringView: View {
 
                         Spacer()
 
-                        Button(role: .destructive) {
-                            removePlayer(player)
-                        } label: {
-                            Image(systemName: "trash.fill")
+                        if tournamentContext == nil {
+                            Button(role: .destructive) {
+                                removePlayer(player)
+                            } label: {
+                                Image(systemName: "trash.fill")
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundColor(Color.scoreDestructive)
                         }
-                        .buttonStyle(.borderless)
-                        .foregroundColor(Color.scoreDestructive)
                     }
                     .padding(.vertical, 4)
                 }
@@ -200,11 +266,12 @@ struct SimpleScoringView: View {
             Text("Start Game")
                 .font(.headline)
                 .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .foregroundColor(Color.scorePrimary.opacity(isStartDisabled ? 0.75 : 1))
+                .background(Capsule().fill(isStartDisabled ? Color.scorePrimary.opacity(0.12) : Color.scorePrimaryAction))
         }
-        .buttonStyle(.borderedProminent)
-        .tint(Color.scorePrimaryAction)
+        .buttonStyle(NoDimButtonStyle())
         .disabled(isStartDisabled)
-        .opacity(isStartDisabled ? 0.5 : 1.0)
     }
 
     // MARK: - Helpers
@@ -213,17 +280,28 @@ struct SimpleScoringView: View {
     private func styledTextField(
         placeholder: String,
         text: Binding<String>,
-        isNumberPad: Bool
+        isNumberPad: Bool,
+        field: Field
     ) -> some View {
         ZStack(alignment: .leading) {
             if text.wrappedValue.isEmpty {
                 Text(placeholder)
-                    .foregroundColor(Color.scorePrimary.opacity(0.6))
+                    .foregroundColor(Color.scorePrimary.opacity(0.72))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
             }
 
             TextField("", text: text)
+                .focused($focusedField, equals: field)
+                // Names must be kept exactly as typed.
+                .autocorrectionDisabled(field == .name)
+                .textInputAutocapitalization(field == .name ? .words : .never)
+                .onSubmit {
+                    // Return adds the player and stays ready for the next name.
+                    guard field == .name else { return }
+                    addPlayer()
+                    focusedField = .name
+                }
                 .keyboardType(isNumberPad ? .numberPad : .default)
                 .font(.body)
                 .foregroundColor(Color.scorePrimary)
@@ -265,6 +343,11 @@ struct SimpleScoringView: View {
     private func addPlayer() {
         let trimmed = newPlayer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        // Scores are keyed by name, so names must be unique.
+        guard !players.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) else {
+            duplicateName = trimmed
+            return
+        }
         players.append(trimmed)
         newPlayer = ""
     }
